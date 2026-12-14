@@ -1,6 +1,7 @@
 use crate::Hasher;
 use std::net::TcpStream;
 use std::net::SocketAddr;
+use crate::logger::Log;
 
 #[derive(Default, Debug)]
 pub struct MouseLocation {
@@ -259,12 +260,12 @@ pub struct MachineId {
 
 impl MachineId {
 	pub fn invert(&mut self) {
-        println!("info: before inversion: {:?}", self.clone());
+        Log::info(format!("before inversion: {:?}", self.clone()).as_str());
 		self.machine1 = !self.machine1;
 		self.machine2 = !self.machine2;
 		self.machine3 = !self.machine3;
 		self.machine4 = !self.machine4;
-        println!("info: after inversion: {:?}", self.clone());
+        Log::info(format!("after inversion: {:?}", self.clone()).as_str());
 	}
 
 	pub fn is_eq(&self, other: &Self) -> bool {
@@ -289,15 +290,15 @@ impl Message {
 		// TODO: have to check for byte vailidity, anyway just casting for now.
 		match package_type {
 			PackageType::Keyboard => {
-				println!("info: package type: keyboard");
+				Log::info(format!("package type: keyboard").as_str());
 				Some(Message::KeyboardMsg(KeyboardData::from(&bytes)))
 			},
 			PackageType::Mouse => {
-				println!("info: package type: mouse");
+				Log::info(format!("package type: mouse").as_str());
 				Some(Message::MouseMsg(MouseData::from(&bytes)))
 			},
 			PackageType::Handshake | PackageType::HandshakeAck => {
-				println!("info: package type: handshake");
+				Log::info(format!("package type: handshake").as_str());
 				let mut machine = [0u8; 4];
 
 				machine.copy_from_slice(bytes[..4].as_ref());
@@ -323,7 +324,7 @@ impl Message {
 				Some(message)
 			}
 			_ => {
-				println!("info: package type: none");
+				Log::info(format!("package type: none").as_str());
 				None
 			}
 		}
