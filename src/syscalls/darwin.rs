@@ -1,6 +1,7 @@
 // syscalls related to mac
 use std::ffi::{ CString, CStr };
 use std::os::raw::{ c_char, c_void };
+use std::time::Duration;
 
 type VoidPtr = *mut c_void;
 type VoidFunction = extern "C" fn(VoidPtr, VoidPtr) -> VoidPtr;
@@ -10,10 +11,36 @@ type StringFunction = extern "C" fn(VoidPtr, VoidPtr) -> *const c_char;
 #[link(name = "objc")]
 #[link(name = "AppKit", kind = "framework")]
 #[link(name = "Foundation", kind = "framework")]
+#[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> VoidPtr;
     fn sel_registerName(name: *const c_char) -> VoidPtr;
     fn objc_msgSend() -> VoidPtr;
+    fn CGEventCreateMouseEvent() -> CGEventRef;
+    fn CGEventCreateKeyboardEvent() -> CGEventRef;
+    fn CGEventPost() -> VoidPtr;
+    fn CGEventRelease() -> VoidPtr;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct CGEventRef {
+
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+enum CGMouseButton {
+    left,
+    right,
+    center
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct CGPoint {
+    x: f64,
+    y: f64
 }
 
 #[repr(C)]
@@ -37,19 +64,25 @@ pub struct NSRect {
     size: NSSize
 }
 
+pub fn press_mouse() {
+    loop {
+        std::thread::sleep(Duration::new(1, 0));
+    }
+}
+
 pub fn get_screen_size() -> NSRect {
     unsafe {
         // name of the objc members/unit which are present in AppKit framework
         let nsscreen_class = CString::new("NSScreen").unwrap();
         let screen_property = CString::new("mainScreen").unwrap();
-        let frame_property = CString::new("frame").unwrap(); 
+        let frame_property = CString::new("frame").unwrap();
 
         // a function pointer is created, it points to the objc_msgSend runtime function.
         // we're interpreting it with transmute, so that rust knows its a callable function.
         // objc_msgSend is a dispatcher, it dispatches our call to the receiver and
         // returns the result.
         let dispatcher: VoidFunction = std::mem::transmute(objc_msgSend as *const ());
-        
+
         // creating a objc signature so that rust know it can point
         // and get the object pointer by matching the signature.
         // we need NSScreen class object to use as receiver so that we can get it screen size

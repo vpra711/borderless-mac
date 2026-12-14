@@ -26,7 +26,12 @@ static THREADPOOL: LazyLock<Arc<RwLock<Threadpool>>> = LazyLock::new(|| Arc::new
 
 fn main() {
     configure();
-    start_listening();
+    start_service();
+    // start_mouse_events();
+}
+
+fn start_mouse_events() {
+
 }
 
 fn configure() {

@@ -20,11 +20,11 @@ type Aes256Decoder = cbc::Decryptor<aes::Aes256>;
 pub const INITIAL_VECTOR: [u8; 16] = [49, 56, 52, 52, 54, 55, 52, 52, 48, 55, 51, 55, 48, 57, 53, 53]; // first 16 characters of u64::MAX
 pub const INITIAL_VECTOR_U: [u8; 40] = [49, 0, 56, 0, 52, 0, 52, 0, 54, 0, 55, 0, 52, 0, 52, 0, 48, 0, 55, 0, 51, 0, 55, 0, 48, 0, 57, 0, 53, 0, 53, 0, 49, 0, 54, 0, 49, 0, 53, 0]; // first 16 characters of u64::MAX, interperted as unicode
 // key is just password with length of 16 char.
-pub const POSSIBLE_KEY_CHARS: &str =
-"abcdefghjkmnpqrstuvxyz\
-ABCDEFGHJKMNPQRSTUVXYZ\
-123456789\
-~!@#$%^*()_-+=:;<,>.?/\\|[]";
+pub const POSSIBLE_KEY_CHARS: &str = r#"
+abcdefghjkmnpqrstuvxyz
+ABCDEFGHJKMNPQRSTUVXYZ
+123456789
+~!@#$%^*()_-+=:;<,>.?/\|[]"#;
 
 #[derive(Debug)]
 pub struct Hasher {
@@ -82,7 +82,7 @@ impl Hasher {
         magic_bytes[3] = bytes[3];
         magic_bytes[2] = bytes[2];
         let acquired_magic_number = u32::from_ne_bytes(magic_bytes);
-    
+
         if acquired_magic_number != (self.magic_number & 0xFFFF0000) {
             bytes[0] = 0xFF; // setting package type as invalid
             eprintln!("error: invalid magic number - setting package type as invalid");

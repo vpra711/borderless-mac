@@ -187,15 +187,15 @@ pub struct KeyboardData {
 impl KeyboardData {
 	fn from(bytes: &[u8; 16]) -> KeyboardData {
 		KeyboardData {
-			vk: i32::from_ne_bytes(bytes[..4].try_into().unwrap()),
-			dw_flags: i32::from_ne_bytes(bytes[4..8].try_into().unwrap())
+			vk: i32::from_le_bytes(bytes[..4].try_into().unwrap()),
+			dw_flags: i32::from_le_bytes(bytes[4..8].try_into().unwrap())
 		}
 	}
 
 	fn as_bytes(&self) -> [u8; 16] {
 		let mut bytes = [0u8; 16];
-		bytes[..4].copy_from_slice(&self.vk.to_ne_bytes());
-		bytes[4..8].copy_from_slice(&self.dw_flags.to_ne_bytes());
+		bytes[..4].copy_from_slice(&self.vk.to_le_bytes());
+		bytes[4..8].copy_from_slice(&self.dw_flags.to_le_bytes());
 		bytes
 	}
 }
@@ -211,19 +211,19 @@ pub struct MouseData {
 impl MouseData {
 	fn from(bytes: &[u8; 16]) -> MouseData {
 		MouseData {
-			x: i32::from_ne_bytes(bytes[..4].try_into().unwrap()),
-			y: i32::from_ne_bytes(bytes[4..8].try_into().unwrap()),
-			wheel_delta: i32::from_ne_bytes(bytes[8..12].try_into().unwrap()),
-			dw_flags: i32::from_ne_bytes(bytes[12..16].try_into().unwrap())
+			x: i32::from_le_bytes(bytes[..4].try_into().unwrap()),
+			y: i32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+			wheel_delta: i32::from_le_bytes(bytes[8..12].try_into().unwrap()),
+			dw_flags: i32::from_le_bytes(bytes[12..16].try_into().unwrap())
 		}
 	}
 
 	fn as_bytes(&self) -> [u8; 16] {
 		let mut bytes = [0u8; 16];
-		bytes[..4].copy_from_slice(&self.x.to_ne_bytes());
-		bytes[4..8].copy_from_slice(&self.y.to_ne_bytes());
-		bytes[8..12].copy_from_slice(&self.wheel_delta.to_ne_bytes());
-		bytes[12..16].copy_from_slice(&self.dw_flags.to_ne_bytes());
+		bytes[..4].copy_from_slice(&self.x.to_le_bytes());
+		bytes[4..8].copy_from_slice(&self.y.to_le_bytes());
+		bytes[8..12].copy_from_slice(&self.wheel_delta.to_le_bytes());
+		bytes[12..16].copy_from_slice(&self.dw_flags.to_le_bytes());
 		bytes
 	}
 }
@@ -259,10 +259,19 @@ pub struct MachineId {
 
 impl MachineId {
 	pub fn invert(&mut self) {
+        println!("info: before inversion: {:?}", self.clone());
 		self.machine1 = !self.machine1;
 		self.machine2 = !self.machine2;
 		self.machine3 = !self.machine3;
 		self.machine4 = !self.machine4;
+        println!("info: after inversion: {:?}", self.clone());
+	}
+
+	pub fn is_eq(&self, other: &Self) -> bool {
+        return self.machine1 == other.machine1
+		    && self.machine2 == other.machine2
+			&& self.machine3 == other.machine3
+			&& self.machine4 == other.machine4;
 	}
 }
 
@@ -277,24 +286,32 @@ pub enum Message {
 
 impl Message {
 	pub fn from(bytes: [u8; 16], package_type: PackageType) -> Option<Message> {
-		// TODO: have to check for byte vailidity, anyway for now just casting.
+		// TODO: have to check for byte vailidity, anyway just casting for now.
 		match package_type {
 			PackageType::Keyboard => {
+				println!("info: package type: keyboard");
 				Some(Message::KeyboardMsg(KeyboardData::from(&bytes)))
 			},
 			PackageType::Mouse => {
+				println!("info: package type: mouse");
 				Some(Message::MouseMsg(MouseData::from(&bytes)))
 			},
-			PackageType::Handshake => {
+			PackageType::Handshake | PackageType::HandshakeAck => {
+				println!("info: package type: handshake");
 				let mut machine = [0u8; 4];
+
 				machine.copy_from_slice(bytes[..4].as_ref());
-				let machine1 = u32::from_ne_bytes(machine);
+				let machine1 = u32::from_le_bytes(machine);
+
 				machine.copy_from_slice(bytes[4..8].as_ref());
-				let machine2 = u32::from_ne_bytes(machine);
+				let machine2 = u32::from_le_bytes(machine);
+
 				machine.copy_from_slice(bytes[8..12].as_ref());
-				let machine3 = u32::from_ne_bytes(machine);
+				let machine3 = u32::from_le_bytes(machine);
+
 				machine.copy_from_slice(bytes[12..].as_ref());
-				let machine4 = u32::from_ne_bytes(machine);
+				let machine4 = u32::from_le_bytes(machine);
+
 				let message = Message::Machines(
 					MachineId {
 						machine1: machine1,
@@ -305,7 +322,10 @@ impl Message {
 				);
 				Some(message)
 			}
-			_ => None
+			_ => {
+				println!("info: package type: none");
+				None
+			}
 		}
 	}
 
@@ -313,41 +333,41 @@ impl Message {
 		match self {
 			Message::DateTime(value) => {
 				let mut bytes = [0u8; 16];
-				bytes[..8].copy_from_slice(&value.to_ne_bytes());
+				bytes[..8].copy_from_slice(&value.to_le_bytes());
 				bytes
 			},
 			Message::KeyboardMsg(value) => {
 				let mut bytes = [0u8; 16];
-				bytes[..4].copy_from_slice(&value.vk.to_ne_bytes());
-				bytes[4..8].copy_from_slice(&value.dw_flags.to_ne_bytes());
+				bytes[..4].copy_from_slice(&value.vk.to_le_bytes());
+				bytes[4..8].copy_from_slice(&value.dw_flags.to_le_bytes());
 				bytes
 			},
 			Message::MouseMsg(value) => {
 				let mut bytes = [0u8; 16];
-				bytes[..4].copy_from_slice(&value.x.to_ne_bytes());
-				bytes[4..8].copy_from_slice(&value.y.to_ne_bytes());
-				bytes[8..12].copy_from_slice(&value.wheel_delta.to_ne_bytes());
-				bytes[12..16].copy_from_slice(&value.dw_flags.to_ne_bytes());
+				bytes[..4].copy_from_slice(&value.x.to_le_bytes());
+				bytes[4..8].copy_from_slice(&value.y.to_le_bytes());
+				bytes[8..12].copy_from_slice(&value.wheel_delta.to_le_bytes());
+				bytes[12..16].copy_from_slice(&value.dw_flags.to_le_bytes());
 				bytes
 			},
 			Message::ClipboardMsg(value) => {
 				let mut bytes = [0u8; 16];
-				bytes[..4].copy_from_slice(&(value.clone() as u32).to_ne_bytes());
+				bytes[..4].copy_from_slice(&(value.clone() as u32).to_le_bytes());
 				bytes
 			},
 			Message::Machines(value) => {
 				let mut bytes = [0u8; 16];
-				bytes[..4].copy_from_slice(&value.machine1.to_ne_bytes());
-				bytes[4..8].copy_from_slice(&value.machine2.to_ne_bytes());
-				bytes[8..12].copy_from_slice(&value.machine3.to_ne_bytes());
-				bytes[12..16].copy_from_slice(&value.machine4.to_ne_bytes());
+				bytes[..4].copy_from_slice(&value.machine1.to_le_bytes());
+				bytes[4..8].copy_from_slice(&value.machine2.to_le_bytes());
+				bytes[8..12].copy_from_slice(&value.machine3.to_le_bytes());
+				bytes[12..16].copy_from_slice(&value.machine4.to_le_bytes());
 				bytes
 			},
 		}
 	}
 }
 
-// MARK: payload
+// INFO: payload
 #[derive(Default, Clone)]
 pub struct Data {
 	// 4 bytes, layout: 0 - 3
@@ -389,14 +409,14 @@ impl Data {
 	pub fn from(bytes: &[u8; 32]) -> Self {
 
 		let (package_type, rest) = bytes.split_first_chunk::<4>().unwrap();
-		let (id, rest) = rest.split_first_chunk::<4>().unwrap();
-		let (src, rest) = rest.split_first_chunk::<4>().unwrap();
-		let (dest, rest) = rest.split_first_chunk::<4>().unwrap();
-		let (message, rest) = rest.split_first_chunk::<16>().unwrap();
+		let (id          , rest) = rest.split_first_chunk::<4>().unwrap();
+		let (src         , rest) = rest.split_first_chunk::<4>().unwrap();
+		let (dest        , rest) = rest.split_first_chunk::<4>().unwrap();
+		let (message     , rest) = rest.split_first_chunk::<16>().unwrap();
 
 		let mut data = Self::default();
 
-		let package_type = PackageType::try_from(i32::from_ne_bytes(package_type.to_owned()));
+		let package_type = PackageType::try_from(i32::from_le_bytes(package_type.to_owned()));
 		if package_type == PackageType::Unknown {
 			data.message = None;
 		} else {
@@ -404,9 +424,9 @@ impl Data {
 			data.message = Message::from(message.clone(), package_type);
 		}
 
-		data.id = i32::from_ne_bytes(id.clone());
-		data.src = u32::from_ne_bytes(src.clone());
-		data.dest = u32::from_ne_bytes(dest.clone());
+		data.id = i32::from_le_bytes(id.clone());
+		data.src = u32::from_le_bytes(src.clone());
+		data.dest = u32::from_le_bytes(dest.clone());
 
 		data
 	}
@@ -420,11 +440,10 @@ impl Data {
 	pub fn as_bytes(&self) -> [u8; 64] {
 		let mut bytes = [0u8; 64];
 
-		bytes[..4].copy_from_slice(&(self.package_type as u32).to_ne_bytes().as_ref());
-
-		bytes[4..8].copy_from_slice(&self.id.to_ne_bytes().as_ref());
-		bytes[8..12].copy_from_slice(&self.src.to_ne_bytes().as_ref());
-		bytes[12..16].copy_from_slice(&self.dest.to_ne_bytes().as_ref());
+		bytes[..4].copy_from_slice(&(self.package_type as u32).to_le_bytes().as_ref());
+		bytes[4..8].copy_from_slice(&self.id.to_le_bytes().as_ref());
+		bytes[8..12].copy_from_slice(&self.src.to_le_bytes().as_ref());
+		bytes[12..16].copy_from_slice(&self.dest.to_le_bytes().as_ref());
 
 		if let Some(message) = self.message {
 			bytes[16..32].copy_from_slice(&message.as_bytes().as_ref());
@@ -450,8 +469,9 @@ impl Data {
 		}
 	}
 
-	pub fn invert_machine_name(&mut self) {
+	pub fn invert_machine_id(&mut self) {
 		let Some(Message::Machines(machines)) = &mut self.message else {
+			debug_assert!(false, "machine id inversion failed");
 			return
 		};
 		machines.invert();
@@ -464,12 +484,12 @@ impl Data {
 	// 		match package_type {
 
 	// 		}
-	// 		bytes[..4].copy_from_slice(&(package_type as u32).to_ne_bytes().as_ref());
+	// 		bytes[..4].copy_from_slice(&(package_type as u32).to_le_bytes().as_ref());
 	// 	}
 
-	// 	bytes[4..8].copy_from_slice(&self.id.to_ne_bytes().as_ref());
-	// 	bytes[8..12].copy_from_slice(&self.src.to_ne_bytes().as_ref());
-	// 	bytes[12..16].copy_from_slice(&self.dest.to_ne_bytes().as_ref());
+	// 	bytes[4..8].copy_from_slice(&self.id.to_le_bytes().as_ref());
+	// 	bytes[8..12].copy_from_slice(&self.src.to_le_bytes().as_ref());
+	// 	bytes[12..16].copy_from_slice(&self.dest.to_le_bytes().as_ref());
 
 	// 	if let Some(message) = self.message {
 	// 		bytes[16..32].copy_from_slice(&message.as_bytes().as_ref());
