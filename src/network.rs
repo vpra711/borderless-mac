@@ -271,7 +271,21 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
             PackageType::ClipboardPush              => { println!("packageType = ClipboardPush ");              },
             PackageType::NextMachine                => { println!("packageType = NextMachine ");                },
             PackageType::Keyboard                   => { println!("packageType = Keyboard ");                   },
-            PackageType::Mouse                      => { println!("packageType = Mouse ");                      },
+            PackageType::Mouse                      => {
+
+                let Some(message) = data.message else {
+                    Log::error("message is unavailable");
+                    return
+                };
+                let Message::MouseMsg(data) = message else {
+                    Log::error("mouse data is unavailable");
+                    return
+                };
+                let x = data.x as f64 / 38.0;
+                let y = data.y as f64 / 59.0;
+                Log::info(format!("x: {}, y: {}, normalized: x: {}, y: {}", data.x, data.y, x, y).as_str());
+                move_mouse(x, y);
+            },
             PackageType::ClipboardText              => { println!("packageType = ClipboardText ");              },
             PackageType::ClipboardImage             => { println!("packageType = ClipboardImage ");             },
             PackageType::Matrix                     => { println!("packageType = Matrix ");                     },

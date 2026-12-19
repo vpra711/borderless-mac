@@ -4,6 +4,9 @@ use std::os::raw::{ c_char, c_void };
 use std::time::Duration;
 
 type VoidPtr = *mut c_void;
+type CFTypeRef = VoidPtr;
+type CGEventRef = CFTypeRef;
+type CGEventSourceRef = VoidPtr;
 type VoidFunction = extern "C" fn(VoidPtr, VoidPtr) -> VoidPtr;
 type NsrectFunction = extern "C" fn(VoidPtr, VoidPtr) -> NSRect;
 type StringFunction = extern "C" fn(VoidPtr, VoidPtr) -> *const c_char;
@@ -16,24 +19,69 @@ unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> VoidPtr;
     fn sel_registerName(name: *const c_char) -> VoidPtr;
     fn objc_msgSend() -> VoidPtr;
-    fn CGEventCreateMouseEvent() -> CGEventRef;
-    fn CGEventCreateKeyboardEvent() -> CGEventRef;
-    fn CGEventPost() -> VoidPtr;
-    fn CGEventRelease() -> VoidPtr;
+
+    fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
+
+    fn CGEventSetType(
+        event: CGEventRef,
+        r#type: CGEventType
+    ) -> VoidPtr;
+
+    fn CGEventCreateMouseEvent(
+        source: CGEventSourceRef,
+        mouseType: CGEventType,
+        mouseCursorPosition: CGPoint,
+        mouseButton: CGMouseButton,
+    ) -> CGEventRef;
+
+    fn CGEventCreateKeyboardEvent(
+        source: CGEventSourceRef,
+        virtualKey: CGKeyCode,
+        keyDown: bool,
+    ) -> CGEventRef;
+
+    fn CGEventPost(
+        tap: CGEventTapLocation,
+        event: CGEventRef
+    ) -> VoidPtr;
+
+    fn CFRelease(event: CFTypeRef) -> VoidPtr;
+    fn CGPreflightPostEventAccess() -> bool;
+    fn CGRequestPostEventAccess() -> bool;
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default, Debug)]
-pub struct CGEventRef {
-
+#[repr(u32)]
+#[derive(Clone, Copy, Debug)]
+enum CGEventType {
+    LeftMouseDown = 1,
+    LeftMouseUp = 2,
+    RightMouseDown = 3,
+    RightMouseUp = 4,
+    MouseMove = 5,
+    LeftMouseDragged = 6,
+    RightMouseDragged = 7,
 }
 
-#[repr(C)]
+#[repr(u16)]
+#[derive(Copy, Clone, Debug)]
+enum CGKeyCode {
+    A = 1,
+}
+
+#[repr(u32)]
 #[derive(Clone, Copy, Debug)]
 enum CGMouseButton {
-    left,
-    right,
-    center
+    MouseButtonLeft = 0,
+    MouseButtonRight = 1,
+    MouseButtonCenter = 2,
+}
+
+#[repr(u32)]
+#[derive(Copy, Clone, Debug)]
+enum CGEventTapLocation {
+    CGHIDEventTap = 0,
+    CGSessionEventTap = 1,
+    CGAnnotatedSessionEventTap = 2,
 }
 
 #[repr(C)]
@@ -64,9 +112,25 @@ pub struct NSRect {
     size: NSSize
 }
 
-pub fn press_mouse() {
-    loop {
-        std::thread::sleep(Duration::new(1, 0));
+pub fn move_mouse(x: f64, y: f64) {
+    unsafe {
+        if !CGPreflightPostEventAccess() {
+            CGRequestPostEventAccess();
+        }
+        if !CGPreflightPostEventAccess() {
+            return;
+        }
+        let mouse_event = CGEventCreateMouseEvent(
+            std::ptr::null_mut(),
+            CGEventType::MouseMove,
+            CGPoint {x: x, y: y },
+            CGMouseButton::MouseButtonLeft,
+        );
+        CGEventPost(
+            CGEventTapLocation::CGHIDEventTap,
+            mouse_event
+        );
+        CFRelease(mouse_event);
     }
 }
 

@@ -27,11 +27,10 @@ static THREADPOOL: LazyLock<Arc<RwLock<Threadpool>>> = LazyLock::new(|| Arc::new
 fn main() {
     configure();
     start_service();
-    // start_mouse_events();
+    start_mouse_events();
 }
 
 fn start_mouse_events() {
-
 }
 
 fn configure() {
@@ -41,4 +40,6 @@ fn configure() {
         config.machine_name = get_host_name();
         config.key = String::from("mnopmnopmnopmnop");
     }
+    // let size = get_screen_size();
+    // println!("{:?}", size);
 }

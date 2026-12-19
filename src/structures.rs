@@ -203,8 +203,8 @@ impl KeyboardData {
 
 #[derive(Debug, Clone, Copy)]
 pub struct MouseData {
-    x: i32,
-    y: i32,
+    pub x: i32,
+    pub y: i32,
     wheel_delta: i32,
     dw_flags: i32
 }
