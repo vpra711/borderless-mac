@@ -21,6 +21,7 @@ use std::net::{
 };
 use std::thread;
 use std::thread_local;
+use std::time::Duration;
 
 pub fn start_server() {
 
@@ -80,11 +81,16 @@ pub fn start_listening(sender: Sender::<TcpStream>) {
 pub fn handle_connection(receiver: Receiver::<TcpStream>) {
     while let Ok(mut stream) = receiver.recv() {
         stream.set_nodelay(true);
-        Log::info("new incomming tcp clipboard connection accepted and listening...");
+        stream.set_write_timeout(Some(Duration::from_millis(500)));
         let Some(mut hasher) = create_hasher(&mut stream) else {
             Log::error("error: hasher cannot be created");
             return
         };
+        if let Ok(remote_address) = stream.peer_addr() {
+            Log::info(format!("new incomming tcp clipboard connection from: {:?} accepted and listening...", remote_address).as_str());
+        } else {
+            Log::info("new incomming tcp clipboard connection accepted and listening...");
+        }
         handle_message_stream(stream, hasher);
     }
 }
@@ -129,11 +135,15 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
 
     generated_machine_id.invert();
 
+    // TODO: manage tcp connections originated from this machine
+
+    // INFO: main loop for handling a connection
     loop {
         let mut data = tcp_read(&mut stream, &mut hasher);
 
-        if data.package_type  == PackageType::Invalid {
-            Log::error("error: package has no type - unable to interpret the data");
+        // MARK: pre-checks
+        if data.package_type == PackageType::Invalid {
+            Log::error("package has no type - unable to interpret the data, shutdown both sockets");
             for _ in 0..10 {
                 tcp_write(&mut stream, &mut hasher, &mut data);
             }
@@ -145,26 +155,27 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
 
         if data.package_type == PackageType::Error {
             error_package_count += 1;
-            if received_package_count > 0 {
-                Log::info("received an invalid package. check the security keys");
-            }
+            // TODO: this never happens
+            // if received_package_count > 0 {
+            //     Log::info("received an invalid package. check the security keys");
+            // }
             if error_package_count > 5 {
                 stream.shutdown(Shutdown::Both);
                 Log::info("closing socket due to high volume of error packages");
                 return
             }
-            continue
+        } else {
+            error_package_count = 0;
         }
-        error_package_count = 0;
 
         if data.package_type == PackageType::Handshake {
             perform_handshake(&mut stream, &mut hasher, &mut data);
             continue
         }
 
-        // pre-checks
         if received_package_count > -1 {
             received_package_count += 1;
+
             if received_package_count > 9 {
                 Log::error("error: closing socket due to high volume of invalid packages");
                 data.package_type = PackageType::Invalid;
@@ -172,26 +183,37 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
                     tcp_write(&mut stream, &mut hasher, &mut data);
                 }
                 stream.shutdown(Shutdown::Both);
+                // TODO: update connections originated from this machine
                 return
             }
 
             match data.package_type {
                 PackageType::HandshakeAck => {
                     let Some(machines) = data.message else {
-                        Log::info("error invalid handshake ack received: no message");
+                        Log::error("invalid handshake ack received: no message");
                         break
                     };
                     let Message::Machines(values) = machines else {
-                        Log::info("error invalid handshake ack received: no machines");
+                        Log::error("invalid handshake ack received: no machines");
                         break
                     };
-                    if (generated_machine_id.is_eq(&values)) {
+                    if generated_machine_id.is_eq(&values) {
                         Log::success("machines are a match");
                         received_package_count = -1;
+                        let mut data = Data::empty();
+                        data.dest = 255;
                         data.package_type = PackageType::HeartbeatEx;
+                        {
+                            let Ok(config) = CONFIG.read() else {
+                                Log::error("unable to read config at this point");
+                                return
+                            };
+                            data.machine_name = Some(config.machine_name.clone());
+                        }
                         tcp_write(&mut stream, &mut hasher, &mut data);
                     } else {
-                        Log::info("machines are not equal");
+                        Log::error("machines are not equal, shutdown both connection");
+                        stream.shutdown(Shutdown::Both);
                         break
                     }
                 },
@@ -203,7 +225,7 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
                 _ => {
                     if received_package_count > 5 {
                         // TODO: update the machine socket status to invalid key
-
+                        Log::error("must be invalid key");
                     } else {
                         Log::info("unexpected package");
                     }
@@ -212,10 +234,10 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
             continue
         }
 
-        // main decision making
+        // MARK: main decision making
         match data.package_type {
             PackageType::Handshake => {
-                Log::error("error: handshake at this point should not be possible");
+                Log::error("handshake at this point should not be possible");
             },
             PackageType::HandshakeAck => {
                 Log::info("skipping rest of handshake ack");
@@ -226,7 +248,7 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
                     stats.package_received.invalid += 1;
                 }
             },
-            PackageType::Error => {},
+            PackageType::Error                      => { println!("packageType = Error")                        },
             PackageType::Hi                         => { println!("packageType = Hi ");                         },
             PackageType::Hello                      => { println!("packageType = Hello ");                      },
             PackageType::ByeBye                     => { println!("packageType = ByeBye ");                     },
@@ -264,7 +286,7 @@ pub fn tcp_read(stream: &mut TcpStream, hasher: &mut Hasher) -> Data {
     let mut data = Data::from(&message);
 
     if let Err(error) = stream.read_exact(&mut message) {
-        Log::error(format!("error: error reading the first 32 bytes: {}", error).as_str());
+        Log::error(format!("error reading the first 32 bytes: {}", error).as_str());
         data.package_type = PackageType::Error;
         return data;
     }
@@ -272,9 +294,9 @@ pub fn tcp_read(stream: &mut TcpStream, hasher: &mut Hasher) -> Data {
     hasher.verify_and_update_package(&mut message);
     data = Data::from(&message);
     if data.is_big_package() {
-        Log::info("big package received");
+        Log::info(format!("big package received: {:?}", data.package_type).as_str());
         if let Err(error) = stream.read_exact(&mut machine_name) {
-            Log::error(format!("error: error reading the remaining bytes: {}", error).as_str());
+            Log::error(format!("error reading the remaining bytes: {}", error).as_str());
             data.package_type = PackageType::Error;
             return data;
         }
@@ -297,7 +319,7 @@ pub fn tcp_write(stream: &mut TcpStream, hasher: &mut Hasher, data: &mut Data) {
     if let Ok(_) = stream.write_all(bytes.as_ref()) {
         stream.flush();
     } else {
-        Log::error("error: tcp write failed");
+        Log::error("tcp write failed");
     }
 }
 
@@ -306,7 +328,7 @@ pub fn preprocess_data(data: &Data) {
 }
 
 pub fn perform_handshake(stream: &mut TcpStream, hasher: &mut Hasher, data: &mut Data) {
-    Log::info("got handshake package, performing handshake");
+    Log::info(format!("got {:?} package, performing handshake", data.package_type).as_str());
     data.package_type = PackageType::HandshakeAck;
     data.src = 0;
     if let Ok(mut config) = CONFIG.read() {

@@ -98,7 +98,7 @@ impl Connection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[repr(u32)]
+#[repr(i32)]
 pub enum PackageType {
     Invalid = 0xFF,
     Error = 0xFE,
@@ -260,12 +260,12 @@ pub struct MachineId {
 
 impl MachineId {
 	pub fn invert(&mut self) {
-        Log::info(format!("before inversion: {:?}", self.clone()).as_str());
+        // Log::info(format!("before inversion: {:?}", self.clone()).as_str());
 		self.machine1 = !self.machine1;
 		self.machine2 = !self.machine2;
 		self.machine3 = !self.machine3;
 		self.machine4 = !self.machine4;
-        Log::info(format!("after inversion: {:?}", self.clone()).as_str());
+        // Log::info(format!("after inversion: {:?}", self.clone()).as_str());
 	}
 
 	pub fn is_eq(&self, other: &Self) -> bool {
@@ -290,15 +290,12 @@ impl Message {
 		// TODO: have to check for byte vailidity, anyway just casting for now.
 		match package_type {
 			PackageType::Keyboard => {
-				Log::info(format!("package type: keyboard").as_str());
 				Some(Message::KeyboardMsg(KeyboardData::from(&bytes)))
 			},
 			PackageType::Mouse => {
-				Log::info(format!("package type: mouse").as_str());
 				Some(Message::MouseMsg(MouseData::from(&bytes)))
 			},
 			PackageType::Handshake | PackageType::HandshakeAck => {
-				Log::info(format!("package type: handshake").as_str());
 				let mut machine = [0u8; 4];
 
 				machine.copy_from_slice(bytes[..4].as_ref());
@@ -324,7 +321,6 @@ impl Message {
 				Some(message)
 			}
 			_ => {
-				Log::info(format!("package type: none").as_str());
 				None
 			}
 		}
