@@ -13,18 +13,8 @@ pub fn handle_mouse_data(data: MouseData) {
     let screen = SYSTEM_CONFIG.screen_size_normalized;
     let x = data.x / screen.0;
     let y = data.y / screen.1;
-    Log::info(format!("x: {}, y: {}, normalized: x: {}, y: {}", data.x, data.y, x, y).as_str());
-
-    match data.dw_flags {
-        MouseKey::MouseMove => mouse_move(x, y),
-        MouseKey::LButtonDown => mouse_button_down(),
-        MouseKey::RButtonDown => mouse_button_down(),
-        MouseKey::MButtonDown => mouse_button_down(),
-        MouseKey::LButtonUp => mouse_button_down(),
-        MouseKey::RButtonUp => mouse_button_down(),
-        MouseKey::MButtonUp => mouse_button_down(),
-        _ => todo!()
-    }
+    Log::info(format!("x: {}, y: {}, normalized: x: {}, y: {}, wheel_delta: {}", data.x, data.y, x, y, data.wheel_delta).as_str());
+    mouse_event(x, y, data.dw_flags as i32, data.wheel_delta);
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -55,6 +45,7 @@ impl MouseData {
 	}
 }
 
+#[repr(i32)]
 #[derive(Copy, Clone, Debug)]
 pub enum MouseKey {
     MouseMove = 0x200,
@@ -69,8 +60,8 @@ pub enum MouseKey {
     LButtonDoubleClick = 0x203,
     RButtonDoubleClick = 0x206,
     MButtonDoubleClick = 0x209,
-    MouseWheel = 0x020A,
-    MouseHWheel = 0x020E,
+    MouseWheel = 0x20A,
+    MouseHWheel = 0x20E,
 }
 
 impl From<i32> for MouseKey {
@@ -87,8 +78,8 @@ impl From<i32> for MouseKey {
             0x203 => Self::LButtonDoubleClick,
             0x206 => Self::RButtonDoubleClick,
             0x209 => Self::MButtonDoubleClick,
-            0x020A => Self::MouseWheel,
-            0x020E => Self::MouseHWheel,
+            0x20A => Self::MouseWheel,
+            0x20E => Self::MouseHWheel,
             _ => Self::MouseMove,
         }
     }

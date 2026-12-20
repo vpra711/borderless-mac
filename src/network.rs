@@ -2,7 +2,8 @@
 use crate::{
     hashing::Hasher,
     logger::*,
-    mouse::*,
+    mouse::handle_mouse_data,
+    keyboard::handle_keyboard_data,
     package::*,
     THREADPOOL,
     SYSTEM_CONFIG,
@@ -247,7 +248,17 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
             PackageType::ClipboardAsk               => { println!("packageType = ClipboardAsk ");               },
             PackageType::ClipboardPush              => { println!("packageType = ClipboardPush ");              },
             PackageType::NextMachine                => { println!("packageType = NextMachine ");                },
-            PackageType::Keyboard                   => { println!("packageType = Keyboard ");                   },
+            PackageType::Keyboard                   => {
+                let Some(message) = data.message else {
+                    Log::error("invalid message for keyboard");
+                    return
+                };
+                let Message::KeyboardMsg(data) = message else {
+                    Log::error("keyboard data is not available");
+                    return
+                };
+                handle_keyboard_data(data);
+            },
             PackageType::Mouse                      => {
                 let Some(message) = data.message else {
                     Log::error("message is unavailable");
