@@ -1,104 +1,12 @@
-use crate::Hasher;
-use std::net::TcpStream;
-use std::net::SocketAddr;
-use crate::logger::Log;
+// package
 
-#[derive(Default, Debug)]
-pub struct MouseLocation {
-	pub x                       : i32,
-	pub y                       : i32,
-	pub count                   : i32 // what count for?
-}
-
-// when connecting multiple computers entire screen size will change
-#[derive(Default, Debug)]
-pub struct ScreenSize {
-	pub left                    : i32,
-	pub top                     : i32,
-	pub right                   : i32,
-	pub bottom                  : i32
-}
-
-#[derive(Default, Debug)]
-pub struct Stats {
-    pub package_sent            : PackageMonitor,
-    pub package_received        : PackageMonitor,
-}
-
-#[derive(Default, Debug)]
-pub struct Config {
-    pub user_name               : String,
-    pub machine_name            : String, // INFO: also referred as hostname
-    pub machine_id: u32,
-    pub key: String
-}
-
-impl Config {
-	pub fn get_machine_name(&self) -> [u8; 32] {
-		let mut machine_name = self.machine_name.clone();
-		machine_name.push_str(" ".repeat(32).as_str());
-		return machine_name.as_bytes().first_chunk::<32>().unwrap().clone();
-	}
-}
-
-#[derive(Default, Debug)]
-pub struct PackageMonitor {
-    pub keyboard                : u64,
-    pub mouse                   : u64,
-    pub heart_beat              : u64,
-    pub bye_bye                 : u64,
-    pub hello                   : u64,
-    pub matrix                  : u64,
-    pub clipboard               : u64,
-    pub clipboard_text          : u64,
-    pub clipboard_image         : u64,
-    pub clipboard_drag_drop     : u64,
-    pub clipboard_drag_drop_end : u64,
-    pub clipboard_ask           : u64,
-    pub explorer_drag_drop      : u64,
-    pub nil                     : u64,
-    pub invalid: u64
-}
-
-#[derive(Debug)]
-pub struct MachineInfo {
-	pub name: String,
-	pub id: u32,
-	pub time: u128,
-	pub hasher: Hasher,
-	pub stream: TcpStream
-}
-
-pub enum SocketStatus {
-	Connected,
-	Disconnected
-}
-
-#[derive(Debug)]
-pub struct Machine {
-	// host name of the machine
-    pub name: String,
-    // machine address can change frequently
-    pub address: SocketAddr,
-    pub id: u32
-}
-
-#[derive(Debug)]
-pub struct Connection {
-    pub machine: Machine,
-    pub hasher: Hasher,
-    pub stream: TcpStream,
-    pub is_client: bool
-}
-
-impl Connection {
-	// fn new(is_client: bool) -> Connection {
-
-	// }
-}
+use crate::{
+    clipboard::ClipboardPostAction,
+	keyboard::KeyboardData,
+	mouse::MouseData
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[repr(i32)]
 pub enum PackageType {
     Invalid = 0xFF,
     Error = 0xFE,
@@ -135,8 +43,8 @@ pub enum PackageType {
     // matrixTwoRowFlag = 4,
 }
 
-impl PackageType {
-	fn try_from(value: i32) -> PackageType {
+impl From<i32> for PackageType {
+	fn from(value: i32) -> PackageType {
 		match value {
 		    0xFF => PackageType::Invalid,
 		    0xFE => PackageType::Error,
@@ -175,78 +83,7 @@ impl PackageType {
 
 impl Default for PackageType {
 	fn default() -> PackageType {
-		PackageType::Hi
-	}
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct KeyboardData {
-	pub vk: i32,
-	pub dw_flags: i32
-}
-
-impl KeyboardData {
-	fn from(bytes: &[u8; 16]) -> KeyboardData {
-		KeyboardData {
-			vk: i32::from_le_bytes(bytes[..4].try_into().unwrap()),
-			dw_flags: i32::from_le_bytes(bytes[4..8].try_into().unwrap())
-		}
-	}
-
-	fn as_bytes(&self) -> [u8; 16] {
-		let mut bytes = [0u8; 16];
-		bytes[..4].copy_from_slice(&self.vk.to_le_bytes());
-		bytes[4..8].copy_from_slice(&self.dw_flags.to_le_bytes());
-		bytes
-	}
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct MouseData {
-    pub x: i32,
-    pub y: i32,
-    wheel_delta: i32,
-    dw_flags: i32
-}
-
-impl MouseData {
-	fn from(bytes: &[u8; 16]) -> MouseData {
-		MouseData {
-			x: i32::from_le_bytes(bytes[..4].try_into().unwrap()),
-			y: i32::from_le_bytes(bytes[4..8].try_into().unwrap()),
-			wheel_delta: i32::from_le_bytes(bytes[8..12].try_into().unwrap()),
-			dw_flags: i32::from_le_bytes(bytes[12..16].try_into().unwrap())
-		}
-	}
-
-	fn as_bytes(&self) -> [u8; 16] {
-		let mut bytes = [0u8; 16];
-		bytes[..4].copy_from_slice(&self.x.to_le_bytes());
-		bytes[4..8].copy_from_slice(&self.y.to_le_bytes());
-		bytes[8..12].copy_from_slice(&self.wheel_delta.to_le_bytes());
-		bytes[12..16].copy_from_slice(&self.dw_flags.to_le_bytes());
-		bytes
-	}
-}
-
-#[derive(Debug, Clone, Copy)]
-#[repr(u32)]
-pub enum ClipboardPostAction {
-	Other = 0,
-	Desktop = 1,
-	MsPaint = 2
-}
-
-impl TryFrom<u32> for ClipboardPostAction {
-	type Error = &'static str;
-
-	fn try_from(value: u32) -> Result<ClipboardPostAction, <ClipboardPostAction as TryFrom<u32>>::Error> {
-		match value {
-			0 => Ok(ClipboardPostAction::Other),
-			1 => Ok(ClipboardPostAction::Desktop),
-			2 => Ok(ClipboardPostAction::MsPaint),
-			_ => Err("unknown value")
-		}
+		PackageType::Handshake
 	}
 }
 
@@ -260,12 +97,10 @@ pub struct MachineId {
 
 impl MachineId {
 	pub fn invert(&mut self) {
-        // Log::info(format!("before inversion: {:?}", self.clone()).as_str());
 		self.machine1 = !self.machine1;
 		self.machine2 = !self.machine2;
 		self.machine3 = !self.machine3;
 		self.machine4 = !self.machine4;
-        // Log::info(format!("after inversion: {:?}", self.clone()).as_str());
 	}
 
 	pub fn is_eq(&self, other: &Self) -> bool {
@@ -320,9 +155,7 @@ impl Message {
 				);
 				Some(message)
 			}
-			_ => {
-				None
-			}
+			_ => None
 		}
 	}
 
@@ -364,7 +197,6 @@ impl Message {
 	}
 }
 
-// INFO: payload
 #[derive(Default, Clone)]
 pub struct Data {
 	// 4 bytes, layout: 0 - 3
@@ -392,9 +224,9 @@ pub struct Data {
 }
 
 impl Data {
-	pub fn empty() -> Self {
+	pub fn default() -> Self {
 		Data {
-			package_type: PackageType::Handshake,
+			package_type: PackageType::default(),
 			id: 0,
 			src: 0,
 			dest: 0,
@@ -404,16 +236,15 @@ impl Data {
 	}
 
 	pub fn from(bytes: &[u8; 32]) -> Self {
-
 		let (package_type, rest) = bytes.split_first_chunk::<4>().unwrap();
 		let (id          , rest) = rest.split_first_chunk::<4>().unwrap();
 		let (src         , rest) = rest.split_first_chunk::<4>().unwrap();
 		let (dest        , rest) = rest.split_first_chunk::<4>().unwrap();
-		let (message     , rest) = rest.split_first_chunk::<16>().unwrap();
+		let (message     , _) = rest.split_first_chunk::<16>().unwrap();
 
 		let mut data = Self::default();
 
-		let package_type = PackageType::try_from(i32::from_le_bytes(package_type.to_owned()));
+		let package_type = PackageType::from(i32::from_le_bytes(package_type.to_owned()));
 		if package_type == PackageType::Unknown {
 			data.message = None;
 		} else {

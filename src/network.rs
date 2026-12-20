@@ -1,26 +1,24 @@
 // network related
-use crate::structures::*;
-use crate::hashing::Hasher;
-use crate::syscalls::*;
-use crate::logger::*;
-
-use crate::CONFIG;
-use crate::THREADPOOL;
-
-use std::sync::mpsc::Receiver;
-use std::sync::mpsc::Sender;
-use std::sync::mpsc::channel;
-use std::io::Read;
-use std::io::Write;
-use std::net::Ipv4Addr;
+use crate::{
+    hashing::Hasher,
+    logger::*,
+    mouse::*,
+    package::*,
+    THREADPOOL,
+    SYSTEM_CONFIG,
+    APP_CONFIG
+};
+use std::sync::mpsc::{
+    Receiver, Sender, channel
+};
+use std::io::{
+    Read, Write
+};
 use std::net::{
     TcpListener,
     TcpStream,
-    SocketAddr,
     Shutdown
 };
-use std::thread;
-use std::thread_local;
 use std::time::Duration;
 
 pub fn start_server() {
@@ -41,20 +39,15 @@ pub fn start_listening(sender: Sender::<TcpStream>) {
     let message_listener = TcpListener::bind("[::]:15101");
     let clipboard_listener = TcpListener::bind("[::]:15100");
 
-    let Ok(threadpool) = THREADPOOL.read() else {
-        Log::error("error: cannot use threadpool");
-        return
-    };
-
     let sender_clone = sender.clone();
-    threadpool.execute(move || {
+    THREADPOOL.execute(move || {
         let Ok(message_streams) = message_listener else {
-            Log::error("error: unable to bind to message port: 15101");
+            Log::error("unable to bind to message port: 15101");
             return
         };
         Log::info("listening on port: 15101");
-       for streams in message_streams.incoming() {
-            let Ok(mut stream) = streams else {
+        for stream in message_streams.incoming() {
+            let Ok(stream) = stream else {
                 Log::error("error: new tcp incomming message connction rejected");
                 return
             };
@@ -62,14 +55,14 @@ pub fn start_listening(sender: Sender::<TcpStream>) {
         }
     });
 
-    threadpool.execute(move || {
+    THREADPOOL.execute(move || {
         let Ok(clipboard_streams) = clipboard_listener else {
             Log::error("error: unable to bind to clipboard port: 15100");
             return
         };
         Log::info("listening on port: 15100");
-        for streams in clipboard_streams.incoming() {
-            let Ok(mut stream) = streams else {
+        for stream in clipboard_streams.incoming() {
+            let Ok(stream) = stream else {
                 Log::error("error: new tcp incomming clipboard connction rejected");
                 return
             };
@@ -82,7 +75,7 @@ pub fn handle_connection(receiver: Receiver::<TcpStream>) {
     while let Ok(mut stream) = receiver.recv() {
         stream.set_nodelay(true);
         stream.set_write_timeout(Some(Duration::from_millis(500)));
-        let Some(mut hasher) = create_hasher(&mut stream) else {
+        let Some(hasher) = create_hasher(&mut stream) else {
             Log::error("error: hasher cannot be created");
             return
         };
@@ -96,7 +89,7 @@ pub fn handle_connection(receiver: Receiver::<TcpStream>) {
 }
 
 pub fn create_hasher(stream: &mut TcpStream) -> Option<Hasher> {
-    let Ok(config) = CONFIG.read() else {
+    let Ok(config) = APP_CONFIG.read() else {
         Log::error("error: unable to lock n read the CONFIG - requires key to create new hasher");
         return None
     };
@@ -115,19 +108,12 @@ pub fn create_hasher(stream: &mut TcpStream) -> Option<Hasher> {
 pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
     let mut received_package_count = 0;
     let mut error_package_count = 0;
+    // TODO: change this machine id initialization
     let mut generated_machine_id = MachineId::default();
-    // TODO: set timout
 
-    let mut data = Data::empty();
-    {
-        let Ok(config) = CONFIG.read() else {
-            Log::error("error: unable to lock n read the CONFIG - required machine name to send");
-            return
-        };
-        // TODO: change this machine id initialization
-        data.message = Some(Message::Machines(generated_machine_id.clone()));
-        data.machine_name = Some(config.machine_name.clone());
-    }
+    let mut data = Data::default();
+    data.message = Some(Message::Machines(generated_machine_id.clone()));
+    data.machine_name = Some(SYSTEM_CONFIG.host_name.clone());
 
     for _ in 0..10 {
         tcp_write(&mut stream, &mut hasher, &mut data);
@@ -200,16 +186,10 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
                     if generated_machine_id.is_eq(&values) {
                         Log::success("machines are a match");
                         received_package_count = -1;
-                        let mut data = Data::empty();
+                        let mut data = Data::default();
                         data.dest = 255;
                         data.package_type = PackageType::HeartbeatEx;
-                        {
-                            let Ok(config) = CONFIG.read() else {
-                                Log::error("unable to read config at this point");
-                                return
-                            };
-                            data.machine_name = Some(config.machine_name.clone());
-                        }
+                        data.machine_name = Some(SYSTEM_CONFIG.host_name.clone());
                         tcp_write(&mut stream, &mut hasher, &mut data);
                     } else {
                         Log::error("machines are not equal, shutdown both connection");
@@ -244,9 +224,6 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
             },
             PackageType::Invalid => {
                 Log::info("invalid package received");
-                if let Ok(mut stats) = crate::STATS.write() {
-                    stats.package_received.invalid += 1;
-                }
             },
             PackageType::Error                      => { println!("packageType = Error")                        },
             PackageType::Hi                         => { println!("packageType = Hi ");                         },
@@ -272,7 +249,6 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
             PackageType::NextMachine                => { println!("packageType = NextMachine ");                },
             PackageType::Keyboard                   => { println!("packageType = Keyboard ");                   },
             PackageType::Mouse                      => {
-
                 let Some(message) = data.message else {
                     Log::error("message is unavailable");
                     return
@@ -281,10 +257,7 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
                     Log::error("mouse data is unavailable");
                     return
                 };
-                let x = data.x as f64 / 38.0;
-                let y = data.y as f64 / 59.0;
-                Log::info(format!("x: {}, y: {}, normalized: x: {}, y: {}", data.x, data.y, x, y).as_str());
-                move_mouse(x, y);
+                handle_mouse_data(data);
             },
             PackageType::ClipboardText              => { println!("packageType = ClipboardText ");              },
             PackageType::ClipboardImage             => { println!("packageType = ClipboardImage ");             },
@@ -321,12 +294,11 @@ pub fn tcp_read(stream: &mut TcpStream, hasher: &mut Hasher) -> Data {
 }
 
 pub fn tcp_write(stream: &mut TcpStream, hasher: &mut Hasher, data: &mut Data) {
+    // TODO: preprocess_data(data);
     Log::info(format!("send: {:?}", data.package_type).as_str());
-    // preprocess_data(data);
-    if data.src == 0 && let Ok(config) = CONFIG.read() {
-        data.src = config.machine_id;
+    if data.src == 0 {
+        data.src = SYSTEM_CONFIG.host_id;
     }
-
     let mut bytes = data.as_bytes();
     hasher.sign_package(bytes.split_first_chunk_mut::<32>().unwrap().0);
     hasher.encrypt_data(&mut bytes);
@@ -337,17 +309,11 @@ pub fn tcp_write(stream: &mut TcpStream, hasher: &mut Hasher, data: &mut Data) {
     }
 }
 
-pub fn preprocess_data(data: &Data) {
-    let Ok(mut config) = CONFIG.write() else { return };
-}
-
 pub fn perform_handshake(stream: &mut TcpStream, hasher: &mut Hasher, data: &mut Data) {
     Log::info(format!("got {:?} package, performing handshake", data.package_type).as_str());
     data.package_type = PackageType::HandshakeAck;
     data.src = 0;
-    if let Ok(mut config) = CONFIG.read() {
-        data.machine_name = Some(config.machine_name.clone());
-    }
+    data.machine_name = Some(SYSTEM_CONFIG.host_name.clone());
     data.invert_machine_id();
     tcp_write(stream, hasher, data);
 }

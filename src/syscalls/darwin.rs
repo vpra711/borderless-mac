@@ -101,18 +101,18 @@ pub struct NSPoint {
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct NSSize {
-    width: f64,
-    height: f64
+    pub width: f64,
+    pub height: f64
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct NSRect {
     origin: NSPoint,
-    size: NSSize
+    pub size: NSSize
 }
 
-pub fn move_mouse(x: f64, y: f64) {
+pub fn mouse_move(x: f64, y: f64) {
     unsafe {
         if !CGPreflightPostEventAccess() {
             CGRequestPostEventAccess();

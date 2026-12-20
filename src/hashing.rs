@@ -1,17 +1,12 @@
 use pbkdf2::pbkdf2_hmac;
 use sha2::{
-    Sha512,
-    Digest
+    Sha512, Digest
 };
 use aes::{
-    Aes256, Aes256Dec, Aes256Enc, Block
+    Aes256Dec, Aes256Enc, Block
 };
 use aes::cipher::{
-    BlockDecryptMut,
-    BlockEncryptMut,
-    KeyIvInit,
-    block_padding::ZeroPadding,
-    generic_array::GenericArray
+    BlockDecryptMut, BlockEncryptMut, KeyIvInit, generic_array::GenericArray
 };
 
 type Aes256Encoder = cbc::Encryptor<aes::Aes256>;
@@ -19,7 +14,6 @@ type Aes256Decoder = cbc::Decryptor<aes::Aes256>;
 
 pub const INITIAL_VECTOR: [u8; 16] = [49, 56, 52, 52, 54, 55, 52, 52, 48, 55, 51, 55, 48, 57, 53, 53]; // first 16 characters of u64::MAX
 pub const INITIAL_VECTOR_U: [u8; 40] = [49, 0, 56, 0, 52, 0, 52, 0, 54, 0, 55, 0, 52, 0, 52, 0, 48, 0, 55, 0, 51, 0, 55, 0, 48, 0, 57, 0, 53, 0, 53, 0, 49, 0, 54, 0, 49, 0, 53, 0]; // first 16 characters of u64::MAX, interperted as unicode
-// key is just password with length of 16 char.
 pub const POSSIBLE_KEY_CHARS: &str = r#"
 abcdefghjkmnpqrstuvxyz
 ABCDEFGHJKMNPQRSTUVXYZ
@@ -209,7 +203,7 @@ mod tests {
     fn test_verify_and_update_package() {
         let hasher = Hasher::from(String::from("asdfgfasdfgfasdf"));
         let mut data: [u8; 32] = [124, 16, 186, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25, 124, 152, 132, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25];
-        let mut expected_data: [u8; 32] = [124, 0, 0, 0, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25, 124, 152, 132, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25];
+        let expected_data: [u8; 32] = [124, 0, 0, 0, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25, 124, 152, 132, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25];
         hasher.verify_and_update_package(&mut data);
         assert_eq!(data, expected_data);
     }
@@ -218,7 +212,7 @@ mod tests {
     fn test_sign_package() {
         let hasher = Hasher::from(String::from("asdfgfasdfgfasdf"));
         let mut data: [u8; 32] = [124, 152, 132, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25, 124, 152, 132, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25];
-        let mut expected_data: [u8; 32] = [124, 16, 186, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25, 124, 152, 132, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25];
+        let expected_data: [u8; 32] = [124, 16, 186, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25, 124, 152, 132, 14, 167, 112, 106, 80, 25, 40, 180, 140, 60, 142, 28, 25];
         hasher.sign_package(&mut data);
         assert_eq!(data, expected_data);
     }

@@ -1,45 +1,46 @@
-#![allow(unused)]
-mod structures;
+mod configuration;
 mod network;
 mod hashing;
 mod syscalls;
 mod logger;
 mod threadpool;
+mod mouse;
+mod keyboard;
+mod package;
+mod clipboard;
 
-use std::thread;
-use std::sync::*;
-use std::cell::*;
-use std::rc::Rc;
+use std::sync::{
+    LazyLock, RwLock, Arc
+};
 
-use structures::*;
 use network::*;
 use syscalls::*;
-use hashing::Hasher;
 use threadpool::*;
+use configuration::*;
+use mouse::MAX_SCREEN_SIZE;
 
-use std::net::SocketAddr;
-
-static STATS: LazyLock<Arc<RwLock<Stats>>> = LazyLock::new(|| Arc::new(RwLock::new(Stats::default())));
-static CONFIG: LazyLock<Arc<RwLock<Config>>> = LazyLock::new(|| Arc::new(RwLock::new(Config::default())));
-static MATRIX: LazyLock<Arc<RwLock<Vec<MachineInfo>>>> = LazyLock::new(|| Arc::new(RwLock::new(Vec::new())));
-static THREADPOOL: LazyLock<Arc<RwLock<Threadpool>>> = LazyLock::new(|| Arc::new(RwLock::new(Threadpool::new(10))));
+static THREADPOOL: LazyLock<Threadpool> = LazyLock::new(|| Threadpool::new(10));
+static SYSTEM_CONFIG: LazyLock<SystemConfiguration> = LazyLock::new(|| get_system_config());
+static APP_CONFIG: LazyLock<Arc<RwLock<ApplicationConfiguration>>> = LazyLock::new(|| get_application_config());
 
 fn main() {
-    configure();
     start_service();
-    start_mouse_events();
 }
 
-fn start_mouse_events() {
-}
-
-fn configure() {
-    if let Ok(mut config) = CONFIG.write() {
-        config.user_name = get_user_name();
-        config.machine_id = rand::random();
-        config.machine_name = get_host_name();
-        config.key = String::from("mnopmnopmnopmnop");
+fn get_system_config() -> SystemConfiguration {
+    let screen = get_screen_size();
+    SystemConfiguration {
+        user_name: get_user_name(),
+        host_name: get_host_name(),
+        host_id: rand::random(),
+        screen_size: screen,
+        screen_size_normalized: (MAX_SCREEN_SIZE / screen.0, MAX_SCREEN_SIZE / screen.1)
     }
-    // let size = get_screen_size();
-    // println!("{:?}", size);
+}
+
+fn get_application_config() -> Arc<RwLock<ApplicationConfiguration>> {
+    let config = ApplicationConfiguration {
+        key: String::from("mnopmnopmnopmnop")
+    };
+    Arc::new(RwLock::new(config))
 }
