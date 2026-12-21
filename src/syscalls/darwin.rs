@@ -2,6 +2,8 @@
 use std::ffi::{ CString, CStr };
 use std::os::raw::{ c_char, c_void };
 
+use crate::logger::Log;
+
 type VoidPtr = *mut c_void;
 type CFTypeRef = VoidPtr;
 type CGEventRef = CFTypeRef;
@@ -59,7 +61,7 @@ unsafe extern "C" {
 }
 
 #[repr(u32)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum CGEventType {
     // mouse events
     LeftMouseDown = 1,
@@ -85,23 +87,17 @@ enum CGEventType {
 }
 
 impl From<i32> for CGEventType {
-    fn from(value: i32) -> CGEventType {
+    fn from(value: i32) -> Self {
         match value {
-            0x201 | 0x203 => CGEventType::LeftMouseDown,
-            0x202 => CGEventType::LeftMouseUp,
-            0x204 | 0x206 => CGEventType::RightMouseDown,
-            0x205 => CGEventType::RightMouseUp,
-            0x207 | 0x209 | 0x20B => CGEventType::OtherMouseDown,
-            0x208 | 0x20C => CGEventType::OtherMouseUp,
-            0x20A | 0x20E => CGEventType::ScrollWheel,
-            _ => CGEventType::MouseMove,
+            0x201 | 0x203 => Self::LeftMouseDown,
+            0x202 => Self::LeftMouseUp,
+            0x204 | 0x206 => Self::RightMouseDown,
+            0x205 => Self::RightMouseUp,
+            0x207 | 0x209 | 0x20B => Self::OtherMouseDown,
+            0x208 | 0x20C => Self::OtherMouseUp,
+            0x20A | 0x20E => Self::ScrollWheel,
+            _ => Self::MouseMove,
         }
-    }
-}
-
-impl PartialEq for CGEventType {
-    fn eq(&self, rhs: &Self) -> bool {
-        (*self as u32) == (*rhs as u32)
     }
 }
 
@@ -111,7 +107,7 @@ impl PartialEq for CGEventType {
 // keyboard layout in-dependent keys
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CGKeyCode {
+enum CGKeyCode {
     // Modifiers
     Command       = 0x37,
     RightCommand  = 0x36,
@@ -126,7 +122,7 @@ pub enum CGKeyCode {
 
     // Navigation & Editing
     Escape        = 0x35,
-    Delete        = 0x33,   // Backspace on Mac
+    Delete        = 0x33, // Backspace on Mac
     Tab           = 0x30,
     Return        = 0x24,
     Space         = 0x31,
@@ -154,37 +150,38 @@ pub enum CGKeyCode {
     Ansi5 = 0x17, Ansi6 = 0x16, Ansi7 = 0x1A, Ansi8 = 0x1C, Ansi9 = 0x19,
 
     // Punctuation
-    AnsiSemicolon   = 0x29,
-    AnsiEqual       = 0x18,
-    AnsiComma       = 0x2B,
-    AnsiMinus       = 0x1B,
-    AnsiPeriod      = 0x2F,
-    AnsiSlash       = 0x2C,
-    AnsiGrave       = 0x32,
-    AnsiLeftBracket = 0x21,
-    AnsiRightBracket= 0x1E,
-    AnsiQuote       = 0x27,
-    AnsiBackslash   = 0x2A,
+    AnsiSemicolon    = 0x29,
+    AnsiEqual        = 0x18,
+    AnsiComma        = 0x2B,
+    AnsiMinus        = 0x1B,
+    AnsiPeriod       = 0x2F,
+    AnsiSlash        = 0x2C,
+    AnsiGrave        = 0x32,
+    AnsiLeftBracket  = 0x21,
+    AnsiRightBracket = 0x1E,
+    AnsiQuote        = 0x27,
+    AnsiBackslash    = 0x2A,
+    IsoSection       = 0x0A, // Optional: ISO keyboards (VK_OEM_102)
 
     // Numpad
-    AnsiKeypad0       = 0x52,
-    AnsiKeypad1       = 0x53,
-    AnsiKeypad2       = 0x54,
-    AnsiKeypad3       = 0x55,
-    AnsiKeypad4       = 0x56,
-    AnsiKeypad5       = 0x57,
-    AnsiKeypad6       = 0x58,
-    AnsiKeypad7       = 0x59,
-    AnsiKeypad8       = 0x5B,
-    AnsiKeypad9       = 0x5C,
-    AnsiKeypadMultipl = 0x43,
-    AnsiKeypadPlus    = 0x45,
-    AnsiKeypadDecimal = 0x41,
-    AnsiKeypadMinus   = 0x4E,
-    AnsiKeypadDivide  = 0x4B,
-    AnsiKeypadEnter   = 0x4C,
-    AnsiKeypadClear   = 0x47,
-    AnsiKeypadEquals  = 0x51,
+    AnsiKeypad0        = 0x52,
+    AnsiKeypad1        = 0x53,
+    AnsiKeypad2        = 0x54,
+    AnsiKeypad3        = 0x55,
+    AnsiKeypad4        = 0x56,
+    AnsiKeypad5        = 0x57,
+    AnsiKeypad6        = 0x58,
+    AnsiKeypad7        = 0x59,
+    AnsiKeypad8        = 0x5B,
+    AnsiKeypad9        = 0x5C,
+    AnsiKeypadMultiply = 0x43,
+    AnsiKeypadPlus     = 0x45,
+    AnsiKeypadDecimal  = 0x41,
+    AnsiKeypadMinus    = 0x4E,
+    AnsiKeypadDivide   = 0x4B,
+    AnsiKeypadEnter    = 0x4C,
+    AnsiKeypadClear    = 0x47,
+    AnsiKeypadEquals   = 0x51,
 
     // Function
     F1  = 0x7A, F2  = 0x78, F3  = 0x63, F4  = 0x76,
@@ -199,79 +196,93 @@ pub enum CGKeyCode {
     Mute       = 0x4A,
 }
 
-impl From<i32> for CGKeyCode {
-    fn from(vk: i32) -> Self {
-        match vk {
+impl TryFrom<i32> for CGKeyCode {
+    type Error = i32;
+    fn try_from(vk: i32) -> Result<Self, Self::Error> {
+        let key = match vk {
             // Modifiers
-            0x14 => CGKeyCode::CapsLock,
-            0x90 => CGKeyCode::AnsiKeypadClear,
-            0x10 | 0xA0 => CGKeyCode::Shift,
-            0xA1 => CGKeyCode::RightShift,
-            0x11 | 0xA2 => CGKeyCode::Control,
-            0xA3 => CGKeyCode::RightControl,
-            0x12 | 0xA4 => CGKeyCode::Option,
-            0xA5 => CGKeyCode::RightOption,
-            0x5B => CGKeyCode::Command,
-            0x5C => CGKeyCode::RightCommand,
+            0x14 => Self::CapsLock,
+            0x0C | 0x90 => Self::AnsiKeypadClear,
+            0x10 | 0xA0 => Self::Shift,
+            0xA1 => Self::RightShift,
+            0x11 | 0xA2 => Self::Control,
+            0xA3 => Self::RightControl,
+            0x12 | 0xA4 => Self::Option,
+            0xA5 => Self::RightOption,
+            0x5B => Self::Command,
+            0x5C => Self::RightCommand,
 
             // Navigation & Editing
-            0x1B => CGKeyCode::Escape,
-            0x08 => CGKeyCode::Delete,
-            0x09 => CGKeyCode::Tab,
-            0x0D => CGKeyCode::Return,
-            0x20 => CGKeyCode::Space,
-            0x21 => CGKeyCode::PageUp,
-            0x22 => CGKeyCode::PageDown,
-            0x23 => CGKeyCode::End,
-            0x24 => CGKeyCode::Home,
-            0x2D => CGKeyCode::Help,
-            0x2E => CGKeyCode::ForwardDelete,
-            0x2F => CGKeyCode::Help,
-            0x25 => CGKeyCode::LeftArrow, 0x26 => CGKeyCode::UpArrow, 0x27 => CGKeyCode::RightArrow, 0x28 => CGKeyCode::DownArrow,
+            0x1B => Self::Escape,
+            0x08 => Self::Delete,
+            0x09 => Self::Tab,
+            0x0D => Self::Return,
+            0x20 => Self::Space,
+            0x21 => Self::PageUp,
+            0x22 => Self::PageDown,
+            0x23 => Self::End,
+            0x24 => Self::Home,
+            0x2D | 0x2F => Self::Help,
+            0x2E => Self::ForwardDelete,
+            0x25 => Self::LeftArrow,
+            0x26 => Self::UpArrow,
+            0x27 => Self::RightArrow,
+            0x28 => Self::DownArrow,
 
             // Letters
-            0x41 => CGKeyCode::AnsiA, 0x42 => CGKeyCode::AnsiB, 0x43 => CGKeyCode::AnsiC, 0x44 => CGKeyCode::AnsiD,
-            0x45 => CGKeyCode::AnsiE, 0x46 => CGKeyCode::AnsiF, 0x47 => CGKeyCode::AnsiG, 0x48 => CGKeyCode::AnsiH,
-            0x49 => CGKeyCode::AnsiI, 0x4A => CGKeyCode::AnsiJ, 0x4B => CGKeyCode::AnsiK, 0x4C => CGKeyCode::AnsiL,
-            0x4D => CGKeyCode::AnsiM, 0x4E => CGKeyCode::AnsiN, 0x4F => CGKeyCode::AnsiO, 0x50 => CGKeyCode::AnsiP,
-            0x51 => CGKeyCode::AnsiQ, 0x52 => CGKeyCode::AnsiR, 0x53 => CGKeyCode::AnsiS, 0x54 => CGKeyCode::AnsiT,
-            0x55 => CGKeyCode::AnsiU, 0x56 => CGKeyCode::AnsiV, 0x57 => CGKeyCode::AnsiW, 0x58 => CGKeyCode::AnsiX,
-            0x59 => CGKeyCode::AnsiY, 0x5A => CGKeyCode::AnsiZ,
+            0x41 => Self::AnsiA, 0x42 => Self::AnsiB, 0x43 => Self::AnsiC, 0x44 => Self::AnsiD,
+            0x45 => Self::AnsiE, 0x46 => Self::AnsiF, 0x47 => Self::AnsiG, 0x48 => Self::AnsiH,
+            0x49 => Self::AnsiI, 0x4A => Self::AnsiJ, 0x4B => Self::AnsiK, 0x4C => Self::AnsiL,
+            0x4D => Self::AnsiM, 0x4E => Self::AnsiN, 0x4F => Self::AnsiO, 0x50 => Self::AnsiP,
+            0x51 => Self::AnsiQ, 0x52 => Self::AnsiR, 0x53 => Self::AnsiS, 0x54 => Self::AnsiT,
+            0x55 => Self::AnsiU, 0x56 => Self::AnsiV, 0x57 => Self::AnsiW, 0x58 => Self::AnsiX,
+            0x59 => Self::AnsiY, 0x5A => Self::AnsiZ,
 
             // Digits
-            0x30 => CGKeyCode::Ansi0, 0x31 => CGKeyCode::Ansi1, 0x32 => CGKeyCode::Ansi2, 0x33 => CGKeyCode::Ansi3, 0x34 => CGKeyCode::Ansi4,
-            0x35 => CGKeyCode::Ansi5, 0x36 => CGKeyCode::Ansi6, 0x37 => CGKeyCode::Ansi7, 0x38 => CGKeyCode::Ansi8, 0x39 => CGKeyCode::Ansi9,
+            0x30 => Self::Ansi0, 0x31 => Self::Ansi1, 0x32 => Self::Ansi2, 0x33 => Self::Ansi3,
+            0x34 => Self::Ansi4, 0x35 => Self::Ansi5, 0x36 => Self::Ansi6, 0x37 => Self::Ansi7,
+            0x38 => Self::Ansi8, 0x39 => Self::Ansi9,
 
-            // OEM
-            0xBA => CGKeyCode::AnsiSemicolon,
-            0xBB => CGKeyCode::AnsiEqual,
-            0xBC => CGKeyCode::AnsiComma,
-            0xBD => CGKeyCode::AnsiMinus,
-            0xBE => CGKeyCode::AnsiPeriod,
-            0xBF => CGKeyCode::AnsiSlash,
-            0xC0 => CGKeyCode::AnsiGrave,
+            // OEM / Punctuation (US ANSI)
+            0xBA => Self::AnsiSemicolon,
+            0xBB => Self::AnsiEqual,
+            0xBC => Self::AnsiComma,
+            0xBD => Self::AnsiMinus,
+            0xBE => Self::AnsiPeriod,
+            0xBF => Self::AnsiSlash,
+            0xC0 => Self::AnsiGrave,
+            0xDB => Self::AnsiLeftBracket,
+            0xDC => Self::AnsiBackslash,
+            0xDD => Self::AnsiRightBracket,
+            0xDE => Self::AnsiQuote,
+            0xE2 => Self::IsoSection,
 
             // Numpad
-            0x60 => CGKeyCode::AnsiKeypad0, 0x61 => CGKeyCode::AnsiKeypad1, 0x62 => CGKeyCode::AnsiKeypad2, 0x63 => CGKeyCode::AnsiKeypad3,
-            0x64 => CGKeyCode::AnsiKeypad4, 0x65 => CGKeyCode::AnsiKeypad5, 0x66 => CGKeyCode::AnsiKeypad6, 0x67 => CGKeyCode::AnsiKeypad7,
-            0x68 => CGKeyCode::AnsiKeypad8, 0x69 => CGKeyCode::AnsiKeypad9,
-
-            0x6A => CGKeyCode::AnsiKeypadMultipl,
-            0x6B => CGKeyCode::AnsiKeypadPlus,
-            0x6C => CGKeyCode::AnsiKeypadDecimal,
-            0x6D => CGKeyCode::AnsiKeypadMinus,
-            0x6E => CGKeyCode::AnsiKeypadDecimal,
-            0x6F => CGKeyCode::AnsiKeypadDivide,
+            0x60 => Self::AnsiKeypad0, 0x61 => Self::AnsiKeypad1, 0x62 => Self::AnsiKeypad2,
+            0x63 => Self::AnsiKeypad3, 0x64 => Self::AnsiKeypad4, 0x65 => Self::AnsiKeypad5,
+            0x66 => Self::AnsiKeypad6, 0x67 => Self::AnsiKeypad7, 0x68 => Self::AnsiKeypad8,
+            0x69 => Self::AnsiKeypad9,
+            0x6A => Self::AnsiKeypadMultiply,
+            0x6B => Self::AnsiKeypadPlus,
+            0x6C | 0x6E => Self::AnsiKeypadDecimal,
+            0x6D => Self::AnsiKeypadMinus,
+            0x6F => Self::AnsiKeypadDivide,
 
             // Function
-            0x70 => CGKeyCode::F1, 0x71 => CGKeyCode::F2, 0x72 => CGKeyCode::F3, 0x73 => CGKeyCode::F4, 0x74 => CGKeyCode::F5,
-            0x75 => CGKeyCode::F6, 0x76 => CGKeyCode::F7, 0x77 => CGKeyCode::F8, 0x78 => CGKeyCode::F9, 0x79 => CGKeyCode::F10,
-            0x7A => CGKeyCode::F11, 0x7B => CGKeyCode::F12,
+            0x70 => Self::F1,  0x71 => Self::F2,  0x72 => Self::F3,  0x73 => Self::F4,
+            0x74 => Self::F5,  0x75 => Self::F6,  0x76 => Self::F7,  0x77 => Self::F8,
+            0x78 => Self::F9,  0x79 => Self::F10, 0x7A => Self::F11, 0x7B => Self::F12,
+            0x7C => Self::F13, 0x7D => Self::F14, 0x7E => Self::F15, 0x7F => Self::F16,
+            0x80 => Self::F17, 0x81 => Self::F18, 0x82 => Self::F19, 0x83 => Self::F20,
 
-            // No Mac equivalent
-            0x29 | 0x2A | 0x2B | 0x2C | 0xB0 | 0xB1 | 0xB2 | 0xB3 => unimplemented!("No CGKeyCode equivalent"),
-            _ => unimplemented!("Unknown Windows VK: 0x{:X}", vk),
-        }
+            // Volume
+            0xAD => Self::Mute,
+            0xAE => Self::VolumeDown,
+            0xAF => Self::VolumeUp,
+
+            _ => return Err(vk),
+        };
+        Ok(key)
     }
 }
 
@@ -394,9 +405,13 @@ unsafe fn create_mouse_event(x: f64, y: f64, event_type: i32) -> CGEventRef {
 
 pub fn keyboard_event(key: i32, is_key_down: bool) {
     unsafe {
+        let Ok(key) = CGKeyCode::try_from(key) else {
+            Log::error("darwin: unknown mac os virtual key");
+            return
+        };
         let keyboard_event = CGEventCreateKeyboardEvent(
             core::ptr::null_mut(),
-            CGKeyCode::from(key),
+            key,
             is_key_down,
         );
 
