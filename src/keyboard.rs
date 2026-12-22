@@ -14,7 +14,7 @@ pub fn handle_keyboard_data(data: KeyboardData) {
         return
 	};
     Log::info(format!("key: {:?}, pressed: {}", vk, is_key_down).as_str());
-    keyboard_event(data.vk, is_key_down)
+    keyboard_event(data.vk, data.dw_flags)
 }
 
 #[derive(Debug, Clone, Copy)]

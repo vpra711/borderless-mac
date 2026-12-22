@@ -34,7 +34,10 @@ fn get_system_config() -> SystemConfiguration {
         host_name: get_host_name(),
         host_id: rand::random(),
         screen_size: screen,
-        screen_size_normalized: (MAX_SCREEN_SIZE / screen.0, MAX_SCREEN_SIZE / screen.1)
+        screen_size_normalized: Rectangle {
+            width: MAX_SCREEN_SIZE / screen.width,
+            height: MAX_SCREEN_SIZE / screen.height
+        }
     }
 }
 

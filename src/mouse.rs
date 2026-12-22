@@ -11,8 +11,8 @@ pub const MAX_SCREEN_SIZE: i32 = 65535;
 
 pub fn handle_mouse_data(data: MouseData) {
     let screen = SYSTEM_CONFIG.screen_size_normalized;
-    let x = data.x / screen.0;
-    let y = data.y / screen.1;
+    let x = data.x / screen.width;
+    let y = data.y / screen.height;
     Log::info(format!("x: {}, y: {}, normalized: x: {}, y: {}, wheel_delta: {}", data.x, data.y, x, y, data.wheel_delta).as_str());
     mouse_event(x, y, data.dw_flags as i32, data.wheel_delta);
 }

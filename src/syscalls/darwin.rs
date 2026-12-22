@@ -1,6 +1,10 @@
 // syscalls related to mac
 use std::ffi::{ CString, CStr };
 use std::os::raw::{ c_char, c_void };
+use std::sync::atomic::{
+    AtomicBool,
+    Ordering
+};
 
 use crate::logger::Log;
 
@@ -21,28 +25,31 @@ unsafe extern "C" {
     fn sel_registerName(name: *const c_char) -> VoidPtr;
     fn objc_msgSend() -> VoidPtr;
 
-    fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
-
     fn CGEventCreateMouseEvent(
         source: CGEventSourceRef,
-        mouseType: CGEventType,
-        mouseCursorPosition: CGPoint,
-        mouseButton: CGMouseButton,
+        mouse_type: CGEventType,
+        mouse_cursor_position: CGPoint,
+        mouse_button: CGMouseButton,
     ) -> CGEventRef;
 
     fn CGEventCreateScrollWheelEvent(
         source: CGEventSourceRef,
         units: CGScrollEventUnit,
-        wheelCount: u32,
+        wheel_count: u32,
         wheel1: i32, // vertical scroll wheel delta i think
         wheel2: i32, // horizontal i think
     ) -> CGEventRef;
 
     fn CGEventCreateKeyboardEvent(
         source: CGEventSourceRef,
-        virtualKey: CGKeyCode,
-        keyDown: bool,
+        virtual_key: CGKeyCode,
+        key_down: bool,
     ) -> CGEventRef;
+
+    fn CGEventSetFlags(
+        event: CGEventRef,
+        flags: u64,
+    ) -> VoidPtr;
 
     fn CGEventSetIntegerValueField(
         event: CGEventRef,
@@ -58,6 +65,191 @@ unsafe extern "C" {
     fn CFRelease(event: CFTypeRef) -> VoidPtr;
     fn CGPreflightPostEventAccess() -> bool;
     fn CGRequestPostEventAccess() -> bool;
+}
+
+static IS_LEFT_MOUSE_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
+static IS_RIGHT_MOUSE_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
+static IS_OTHER_MOUSE_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
+
+pub fn mouse_event(x: f64, y: f64, event_type: i32, wheel_delta: i32) {
+    unsafe {
+        if !CGPreflightPostEventAccess() {
+            CGRequestPostEventAccess();
+        }
+        let event = CGEventType::from(event_type);
+        let mouse_button = CGMouseButton::from(event_type);
+
+        let mouse_event = if event.is_mouse_button_down() {
+            let event = match mouse_button {
+                CGMouseButton::MouseButtonRight => {
+                    if IS_RIGHT_MOUSE_BUTTON_DOWN.load(Ordering::Relaxed) {
+                        CGEventType::RightMouseDragged
+                    } else {
+                        IS_RIGHT_MOUSE_BUTTON_DOWN.store(true, Ordering::Relaxed);
+                        event
+                    }
+                },
+                CGMouseButton::MouseButtonCenter => {
+                    if IS_OTHER_MOUSE_BUTTON_DOWN.load(Ordering::Relaxed) {
+                        CGEventType::OtherMouseDragged
+                    } else {
+                        IS_OTHER_MOUSE_BUTTON_DOWN.store(true, Ordering::Relaxed);
+                        event
+                    }
+                },
+                _ => {
+                    if IS_LEFT_MOUSE_BUTTON_DOWN.load(Ordering::Relaxed) {
+                        CGEventType::LeftMouseDragged
+                    } else {
+                        IS_LEFT_MOUSE_BUTTON_DOWN.store(true, Ordering::Relaxed);
+                        event
+                    }
+                },
+            };
+            CGEventCreateMouseEvent(
+                core::ptr::null_mut(),
+                event,
+                CGPoint {x, y},
+                mouse_button
+            )
+        } else {
+            match event {
+                CGEventType::ScrollWheel => {
+                    let is_horizontal_scroll = event == CGEventType::from(event_type - 4);
+                    if is_horizontal_scroll {
+                        CGEventCreateScrollWheelEvent(
+                            core::ptr::null_mut(),
+                            CGScrollEventUnit::Pixel,
+                            2,
+                            0,
+                            wheel_delta
+                        )
+                    } else {
+                        CGEventCreateScrollWheelEvent(
+                            core::ptr::null_mut(),
+                            CGScrollEventUnit::Pixel,
+                            1,
+                            wheel_delta,
+                            0
+                        )
+                    }
+                },
+                _ => {
+                    match mouse_button {
+                        CGMouseButton::MouseButtonLeft => IS_LEFT_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed),
+                        CGMouseButton::MouseButtonRight => IS_RIGHT_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed),
+                        CGMouseButton::MouseButtonCenter => IS_OTHER_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed),
+                    }
+                    CGEventCreateMouseEvent(
+                        core::ptr::null_mut(),
+                        event,
+                        CGPoint {x, y},
+                        mouse_button
+                    )
+                }
+            }
+        };
+
+        Log::info(format!("mouse event: {:?}", mouse_event).as_str());
+        CGEventPost(
+            CGEventTapLocation::CGHIDEventTap,
+            mouse_event
+        );
+        CFRelease(mouse_event);
+    }
+}
+
+pub fn keyboard_event(key: i32, flags: i32) {
+    unsafe {
+        let Ok(key) = CGKeyCode::try_from(key) else {
+            Log::error("darwin: unknown mac os virtual key");
+            return
+        };
+        // let is_key_down = ;
+        let keyboard_event = CGEventCreateKeyboardEvent(
+            core::ptr::null_mut(),
+            key,
+            false,
+        );
+
+        // CGEventSetFlags(
+        //     keyboard_evnet,
+        // );
+
+        CGEventPost(
+            CGEventTapLocation::CGHIDEventTap,
+            keyboard_event,
+        );
+        CFRelease(keyboard_event);
+    }
+}
+
+pub fn get_screen_size() -> NSRect {
+    unsafe {
+        // name of the objc members/unit which are present in AppKit framework
+        let nsscreen_class = CString::new("NSScreen").unwrap();
+        let screen_property = CString::new("mainScreen").unwrap();
+        let frame_property = CString::new("frame").unwrap();
+
+        // a function pointer is created, it points to the objc_msgSend runtime function.
+        // we're interpreting it with transmute, so that rust knows its a callable function.
+        // objc_msgSend is a dispatcher, it dispatches our call to the receiver and
+        // returns the result.
+        let dispatcher: VoidFunction = std::mem::transmute(objc_msgSend as *const ());
+
+        // creating a objc signature so that rust know it can point
+        // and get the object pointer by matching the signature.
+        // we need NSScreen class object to use as receiver so that we can get it screen size
+        let receiver: VoidPtr = objc_getClass(nsscreen_class.as_ptr());
+
+        // mainScreen method lookup in NSScreen.
+        // it looksup the unit with same signature and returns the object pointer by executing it.
+        let main_screen_property_pointer: VoidPtr = dispatcher(receiver, sel_registerName(screen_property.as_ptr()));
+
+        // since, the return type of frame is NSRect,
+        // we cannot use the same dispatcher which signaure is (void, void) -> void.
+        // we must use and match the actual ABI.
+        // so, creating another dispatcher with (void, void) -> NSRect signature.
+        let frame_dispatcher: NsrectFunction = std::mem::transmute(objc_msgSend as *const ());
+
+        // we already have a object pointer to NSScreen.mainScreen,
+        // looking the signature and returns the result by executing NSScreen.mainScreen.frame
+        frame_dispatcher(main_screen_property_pointer, sel_registerName(frame_property.as_ptr()))
+    }
+}
+
+pub fn get_process_info() -> (String, String, String) {
+    unsafe {
+        let nsprocess_info_class = CString::new("NSProcessInfo").unwrap();
+        let process_info_property = CString::new("processInfo").unwrap();
+        let username_property = CString::new("userName").unwrap();
+        let full_username_property = CString::new("fullUserName").unwrap();
+        let hostname = CString::new("hostName").unwrap();
+        let utf8_property = CString::new("UTF8String").unwrap();
+
+        let dispatcher: VoidFunction = std::mem::transmute(objc_msgSend as *const());
+        let receiver: VoidPtr = objc_getClass(nsprocess_info_class.as_ptr());
+        let process_info_receiver = dispatcher(receiver, sel_registerName(process_info_property.as_ptr()));
+
+        let username_dispatcher: VoidFunction = std::mem::transmute(objc_msgSend as *const());
+
+        let username_receiver = username_dispatcher(process_info_receiver, sel_registerName(username_property.as_ptr()));
+
+        let full_username_receiver = username_dispatcher(process_info_receiver, sel_registerName(full_username_property.as_ptr()));
+
+        let host_name_receiver = username_dispatcher(process_info_receiver, sel_registerName(hostname.as_ptr()));
+
+        let utf8_dispatcher: StringFunction = std::mem::transmute(objc_msgSend as *const());
+        let username_raw_data = utf8_dispatcher(username_receiver, sel_registerName(utf8_property.as_ptr()));
+        let full_username_raw_data = utf8_dispatcher(full_username_receiver, sel_registerName(utf8_property.as_ptr()));
+        let host_name_raw_data = utf8_dispatcher(host_name_receiver, sel_registerName(utf8_property.as_ptr()));
+
+        (
+            String::from(CStr::from_ptr(username_raw_data).to_str().unwrap()),
+            String::from(CStr::from_ptr(full_username_raw_data).to_str().unwrap()),
+            String::from(CStr::from_ptr(host_name_raw_data).to_str().unwrap())
+        )
+    }
 }
 
 #[repr(u32)]
@@ -99,6 +291,51 @@ impl From<i32> for CGEventType {
             _ => Self::MouseMove,
         }
     }
+}
+
+impl CGEventType {
+    fn is_mouse_button_down(self) -> bool {
+        self == CGEventType::LeftMouseDown || self == CGEventType::RightMouseDown || self == CGEventType::OtherMouseDown
+    }
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug)]
+enum CGMouseButton {
+    MouseButtonLeft = 0,
+    MouseButtonRight = 1,
+    MouseButtonCenter = 2,
+}
+
+impl From<i32> for CGMouseButton {
+    fn from(value: i32) -> Self {
+        match value {
+            0x204 | 0x205 | 0x206 => Self::MouseButtonRight,
+            0x207 | 0x208 | 0x20B | 0x20C => Self::MouseButtonCenter,
+            _ => Self::MouseButtonLeft,
+        }
+    }
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug)]
+enum CGScrollEventUnit {
+  Pixel = 0,
+  Line = 1,
+}
+
+#[repr(u32)]
+#[derive(Copy, Clone, Debug)]
+enum CGEventTapLocation {
+    CGHIDEventTap = 0,
+    CGSessionEventTap = 1,
+    CGAnnotatedSessionEventTap = 2,
+}
+
+#[repr(u32)]
+#[derive(Copy, Clone, Debug)]
+enum CGEventField {
+    MouseClickState = 1,
 }
 
 // refer:
@@ -286,33 +523,16 @@ impl TryFrom<i32> for CGKeyCode {
     }
 }
 
-#[repr(u32)]
+// device-indepent modifier key-bits
+#[repr(u64)]
 #[derive(Clone, Copy, Debug)]
-enum CGMouseButton {
-    MouseButtonLeft = 0,
-    MouseButtonRight = 1,
-    MouseButtonCenter = 2,
-}
-
-#[repr(u32)]
-#[derive(Clone, Copy, Debug)]
-enum CGScrollEventUnit {
-  Pixel = 0,
-  Line = 1,
-}
-
-#[repr(u32)]
-#[derive(Copy, Clone, Debug)]
-enum CGEventTapLocation {
-    CGHIDEventTap = 0,
-    CGSessionEventTap = 1,
-    CGAnnotatedSessionEventTap = 2,
-}
-
-#[repr(u32)]
-#[derive(Copy, Clone, Debug)]
-enum CGEventField {
-    MouseClickState = 1,
+enum CGEventFlags {
+    AlphaShift = 0x00010000,
+    Shift = 0x00020000,
+    Control = 0x00040000,
+    Alternate = 0x00080000,
+    Command = 0x00100000,
+    NumericPad = 0x00200000,
 }
 
 #[repr(C)]
@@ -341,153 +561,4 @@ pub struct NSSize {
 pub struct NSRect {
     origin: NSPoint,
     pub size: NSSize
-}
-
-pub fn mouse_event(x: f64, y: f64, event_type: i32, wheel_delta: i32) {
-    unsafe {
-        if !CGPreflightPostEventAccess() {
-            CGRequestPostEventAccess();
-        }
-        let event_type_enum = CGEventType::from(event_type);
-        let event = match event_type_enum {
-            CGEventType::ScrollWheel => create_scroll_wheel_event(x, y, event_type, wheel_delta),
-            _ => create_mouse_event(x, y, event_type),
-        };
-        CGEventPost(
-            CGEventTapLocation::CGHIDEventTap,
-            event
-        );
-        CFRelease(event);
-    }
-}
-
-unsafe fn create_scroll_wheel_event(x: f64, y: f64, event_type: i32, wheel_delta: i32) -> CGEventRef {
-    let mouse_button_type = CGEventType::from(event_type);
-    let is_horizontal_scroll = mouse_button_type == CGEventType::from(event_type - 4);
-    if is_horizontal_scroll {
-        CGEventCreateScrollWheelEvent(
-            core::ptr::null_mut(),
-            CGScrollEventUnit::Pixel,
-            2,
-            0,
-            wheel_delta
-        )
-    } else {
-        CGEventCreateScrollWheelEvent(
-            core::ptr::null_mut(),
-            CGScrollEventUnit::Pixel,
-            1,
-            wheel_delta,
-            0
-        )
-    }
-}
-
-unsafe fn create_mouse_event(x: f64, y: f64, event_type: i32) -> CGEventRef {
-    let mouse_button_type = CGEventType::from(event_type);
-    let mouse_event = CGEventCreateMouseEvent(
-        core::ptr::null_mut(),
-        mouse_button_type,
-        CGPoint {x: x, y: y},
-        CGMouseButton::from(CGMouseButton::MouseButtonCenter),
-    );
-
-    let is_double_click = mouse_button_type == CGEventType::from(event_type - 2);
-    if is_double_click {
-        CGEventSetIntegerValueField(
-            mouse_event,
-            CGEventField::MouseClickState,
-            2,
-        );
-    }
-    mouse_event
-}
-
-pub fn keyboard_event(key: i32, is_key_down: bool) {
-    unsafe {
-        let Ok(key) = CGKeyCode::try_from(key) else {
-            Log::error("darwin: unknown mac os virtual key");
-            return
-        };
-        let keyboard_event = CGEventCreateKeyboardEvent(
-            core::ptr::null_mut(),
-            key,
-            is_key_down,
-        );
-
-        CGEventPost(
-            CGEventTapLocation::CGHIDEventTap,
-            keyboard_event,
-        );
-        CFRelease(keyboard_event);
-    }
-}
-
-pub fn get_screen_size() -> NSRect {
-    unsafe {
-        // name of the objc members/unit which are present in AppKit framework
-        let nsscreen_class = CString::new("NSScreen").unwrap();
-        let screen_property = CString::new("mainScreen").unwrap();
-        let frame_property = CString::new("frame").unwrap();
-
-        // a function pointer is created, it points to the objc_msgSend runtime function.
-        // we're interpreting it with transmute, so that rust knows its a callable function.
-        // objc_msgSend is a dispatcher, it dispatches our call to the receiver and
-        // returns the result.
-        let dispatcher: VoidFunction = std::mem::transmute(objc_msgSend as *const ());
-
-        // creating a objc signature so that rust know it can point
-        // and get the object pointer by matching the signature.
-        // we need NSScreen class object to use as receiver so that we can get it screen size
-        let receiver: VoidPtr = objc_getClass(nsscreen_class.as_ptr());
-
-        // mainScreen method lookup in NSScreen.
-        // it looksup the unit with same signature and returns the object pointer by executing it.
-        let main_screen_property_pointer: VoidPtr = dispatcher(receiver, sel_registerName(screen_property.as_ptr()));
-
-        // since, the return type of frame is NSRect,
-        // we cannot use the same dispatcher which signaure is (void, void) -> void.
-        // we must use and match the actual ABI.
-        // so, creating another dispatcher with (void, void) -> NSRect signature.
-        let frame_dispatcher: NsrectFunction = std::mem::transmute(objc_msgSend as *const ());
-
-        // we already have a object pointer to NSScreen.mainScreen,
-        // looking the signature and returns the result by executing NSScreen.mainScreen.frame
-        frame_dispatcher(main_screen_property_pointer, sel_registerName(frame_property.as_ptr()))
-    }
-}
-
-pub fn get_process_info() -> (String, String, String) {
-
-    unsafe {
-        let nsprocess_info_class = CString::new("NSProcessInfo").unwrap();
-        let process_info_property = CString::new("processInfo").unwrap();
-        let username_property = CString::new("userName").unwrap();
-        let full_username_property = CString::new("fullUserName").unwrap();
-        let hostname = CString::new("hostName").unwrap();
-        let utf8_property = CString::new("UTF8String").unwrap();
-
-        let dispatcher: VoidFunction = std::mem::transmute(objc_msgSend as *const());
-        let receiver: VoidPtr = objc_getClass(nsprocess_info_class.as_ptr());
-        let process_info_receiver = dispatcher(receiver, sel_registerName(process_info_property.as_ptr()));
-
-        let username_dispatcher: VoidFunction = std::mem::transmute(objc_msgSend as *const());
-
-        let username_receiver = username_dispatcher(process_info_receiver, sel_registerName(username_property.as_ptr()));
-
-        let full_username_receiver = username_dispatcher(process_info_receiver, sel_registerName(full_username_property.as_ptr()));
-
-        let host_name_receiver = username_dispatcher(process_info_receiver, sel_registerName(hostname.as_ptr()));
-
-        let utf8_dispatcher: StringFunction = std::mem::transmute(objc_msgSend as *const());
-        let username_raw_data = utf8_dispatcher(username_receiver, sel_registerName(utf8_property.as_ptr()));
-        let full_username_raw_data = utf8_dispatcher(full_username_receiver, sel_registerName(utf8_property.as_ptr()));
-        let host_name_raw_data = utf8_dispatcher(host_name_receiver, sel_registerName(utf8_property.as_ptr()));
-
-        (
-            String::from(CStr::from_ptr(username_raw_data).to_str().unwrap()),
-            String::from(CStr::from_ptr(full_username_raw_data).to_str().unwrap()),
-            String::from(CStr::from_ptr(host_name_raw_data).to_str().unwrap())
-        )
-    }
 }
