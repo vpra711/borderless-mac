@@ -79,83 +79,95 @@ pub fn mouse_event(x: f64, y: f64, event_type: i32, wheel_delta: i32) {
         let event = CGEventType::from(event_type);
         let mouse_button = CGMouseButton::from(event_type);
 
-        let mouse_event = if event.is_mouse_button_down() {
-            let event = match mouse_button {
-                CGMouseButton::MouseButtonRight => {
-                    if IS_RIGHT_MOUSE_BUTTON_DOWN.load(Ordering::Relaxed) {
-                        CGEventType::RightMouseDragged
-                    } else {
-                        IS_RIGHT_MOUSE_BUTTON_DOWN.store(true, Ordering::Relaxed);
-                        event
-                    }
-                },
-                CGMouseButton::MouseButtonCenter => {
-                    if IS_OTHER_MOUSE_BUTTON_DOWN.load(Ordering::Relaxed) {
-                        CGEventType::OtherMouseDragged
-                    } else {
-                        IS_OTHER_MOUSE_BUTTON_DOWN.store(true, Ordering::Relaxed);
-                        event
-                    }
-                },
-                _ => {
-                    if IS_LEFT_MOUSE_BUTTON_DOWN.load(Ordering::Relaxed) {
-                        CGEventType::LeftMouseDragged
-                    } else {
-                        IS_LEFT_MOUSE_BUTTON_DOWN.store(true, Ordering::Relaxed);
-                        event
-                    }
-                },
-            };
-            CGEventCreateMouseEvent(
-                core::ptr::null_mut(),
-                event,
-                CGPoint {x, y},
-                mouse_button
-            )
-        } else {
-            match event {
-                CGEventType::ScrollWheel => {
-                    let is_horizontal_scroll = event == CGEventType::from(event_type - 4);
-                    if is_horizontal_scroll {
-                        CGEventCreateScrollWheelEvent(
-                            core::ptr::null_mut(),
-                            CGScrollEventUnit::Pixel,
-                            2,
-                            0,
-                            wheel_delta
-                        )
-                    } else {
-                        CGEventCreateScrollWheelEvent(
-                            core::ptr::null_mut(),
-                            CGScrollEventUnit::Pixel,
-                            1,
-                            wheel_delta,
-                            0
-                        )
-                    }
-                },
-                _ => {
-                    match mouse_button {
-                        CGMouseButton::MouseButtonLeft => IS_LEFT_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed),
-                        CGMouseButton::MouseButtonRight => IS_RIGHT_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed),
-                        CGMouseButton::MouseButtonCenter => IS_OTHER_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed),
-                    }
-                    CGEventCreateMouseEvent(
+        let event = match event {
+            CGEventType::MouseMove => {
+                let event = if IS_LEFT_MOUSE_BUTTON_DOWN.load(Ordering::Relaxed) {
+                    CGEventType::LeftMouseDragged
+                } else if IS_RIGHT_MOUSE_BUTTON_DOWN.load(Ordering::Relaxed) {
+                    CGEventType::RightMouseDragged
+                } else if IS_OTHER_MOUSE_BUTTON_DOWN.load(Ordering::Relaxed) {
+                    CGEventType::OtherMouseDragged
+                } else {
+                    // INFO: just a precaution
+                    IS_LEFT_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed);
+                    IS_RIGHT_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed);
+                    IS_OTHER_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed);
+                    event
+                };
+                CGEventCreateMouseEvent(
+                    core::ptr::null_mut(),
+                    event,
+                    CGPoint {x, y},
+                    mouse_button
+                )
+            },
+            CGEventType::LeftMouseDown => {
+                IS_LEFT_MOUSE_BUTTON_DOWN.store(true, Ordering::Relaxed);
+                CGEventCreateMouseEvent(
+                    core::ptr::null_mut(),
+                    event,
+                    CGPoint {x, y},
+                    mouse_button
+                )
+            },
+            CGEventType::RightMouseDown => {
+                IS_RIGHT_MOUSE_BUTTON_DOWN.store(true, Ordering::Relaxed);
+                CGEventCreateMouseEvent(
+                    core::ptr::null_mut(),
+                    event,
+                    CGPoint {x, y},
+                    mouse_button
+                )
+            },
+            CGEventType::OtherMouseDown => {
+                IS_OTHER_MOUSE_BUTTON_DOWN.store(true, Ordering::Relaxed);
+                CGEventCreateMouseEvent(
+                    core::ptr::null_mut(),
+                    event,
+                    CGPoint {x, y},
+                    mouse_button
+                )
+            },
+            CGEventType::ScrollWheel => {
+                let is_horizontal_scroll = event == CGEventType::from(event_type - 4);
+                if is_horizontal_scroll {
+                    CGEventCreateScrollWheelEvent(
                         core::ptr::null_mut(),
-                        event,
-                        CGPoint {x, y},
-                        mouse_button
+                        CGScrollEventUnit::Pixel,
+                        2,
+                        0,
+                        wheel_delta
+                    )
+                } else {
+                    CGEventCreateScrollWheelEvent(
+                        core::ptr::null_mut(),
+                        CGScrollEventUnit::Pixel,
+                        1,
+                        wheel_delta,
+                        0
                     )
                 }
+            },
+            _ => {
+                // INFO: just a precaution
+                // what if all the mouse buttons are down and received up event for any one button?
+                // nobody clicks all the mouse buttons and drags - can be ignored for now.
+                IS_LEFT_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed);
+                IS_RIGHT_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed);
+                IS_OTHER_MOUSE_BUTTON_DOWN.store(false, Ordering::Relaxed);
+                CGEventCreateMouseEvent(
+                    core::ptr::null_mut(),
+                    event,
+                    CGPoint {x, y},
+                    mouse_button
+                )
             }
         };
-
-        Log::info(format!("mouse event: {:?}", mouse_event).as_str());
         CGEventPost(
             CGEventTapLocation::CGHIDEventTap,
-            mouse_event
+            event
         );
-        CFRelease(mouse_event);
+        CFRelease(event);
     }
 }
 
