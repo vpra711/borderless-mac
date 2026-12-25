@@ -32,8 +32,11 @@ impl Log {
 		println!("\x1b\x5b38;2;200;0;0merror: {}\x1b\x5b0m", message);
 	}
 
+	pub fn warn(message: &str) {
+		println!("\x1b\x5b38;2;200;200;0mwarning: {}\x1b\x5b0m", message);
+	}
+
 	pub fn info(message: &str) {
-		// println!("\x1b\x5b38;2;200;200;0minfo: {}\x1b\x5b0m", message);
 		println!("info: {}", message);
 	}
 }

@@ -5,13 +5,20 @@ use std::sync::atomic::{
     AtomicBool,
     Ordering
 };
-
-use crate::logger::Log;
+use crate::logger::*;
 
 type VoidPtr = *mut c_void;
 type CFTypeRef = VoidPtr;
 type CGEventRef = CFTypeRef;
 type CGEventSourceRef = VoidPtr;
+
+type MachPort = u32;
+type IOService = u32;
+type TaskPort = u32;
+type IOConnect = u32;
+type KernReturn = i32;
+type CFMutableDictionaryRef = VoidPtr;
+
 type VoidFunction = extern "C" fn(VoidPtr, VoidPtr) -> VoidPtr;
 type NsrectFunction = extern "C" fn(VoidPtr, VoidPtr) -> NSRect;
 type StringFunction = extern "C" fn(VoidPtr, VoidPtr) -> *const c_char;
@@ -20,6 +27,7 @@ type StringFunction = extern "C" fn(VoidPtr, VoidPtr) -> *const c_char;
 #[link(name = "AppKit", kind = "framework")]
 #[link(name = "Foundation", kind = "framework")]
 #[link(name = "CoreGraphics", kind = "framework")]
+#[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> VoidPtr;
     fn sel_registerName(name: *const c_char) -> VoidPtr;
@@ -34,7 +42,7 @@ unsafe extern "C" {
 
     fn CGEventCreateScrollWheelEvent(
         source: CGEventSourceRef,
-        units: CGScrollEventUnit,
+        units: u32, // CGScrollEventUnit
         wheel_count: u32,
         wheel1: i32, // vertical scroll wheel delta i think
         wheel2: i32, // horizontal i think
@@ -46,31 +54,56 @@ unsafe extern "C" {
         key_down: bool,
     ) -> CGEventRef;
 
+    fn CGEventGetFlags(event: CGEventRef) -> u64;
+
     fn CGEventSetFlags(
         event: CGEventRef,
         flags: u64,
     ) -> VoidPtr;
 
-    fn CGEventSetIntegerValueField(
-        event: CGEventRef,
-        field: CGEventField,
-        value: i64
-    ) -> VoidPtr;
-
     fn CGEventPost(
-        tap: CGEventTapLocation,
+        tap: u32, // CGEventTapLocation
         event: CGEventRef
     ) -> VoidPtr;
 
     fn CFRelease(event: CFTypeRef) -> VoidPtr;
     fn CGPreflightPostEventAccess() -> bool;
     fn CGRequestPostEventAccess() -> bool;
+
+    fn IOServiceMatching(name: *const c_char) -> CFMutableDictionaryRef;
+    fn IOServiceGetMatchingService(
+        main_port: MachPort,
+        matching: CFMutableDictionaryRef
+    ) -> IOService;
+
+    // kern_return_t is a int
+    fn IOServiceOpen(
+    	service: IOService,
+    	owning_task: TaskPort,
+    	r#type: u32,
+    	connect: *mut IOConnect,
+    ) -> KernReturn;
+
+    fn IOServiceClose(service: IOService) -> KernReturn;
+
+    fn IOHIDGetModifierLockState(
+        handle: IOConnect,
+        selector: i32,
+        state: *mut bool,
+    ) -> KernReturn;
+
+    fn IOHIDSetModifierLockState(
+        connect: IOConnect,
+        selector: i32,
+        state: bool,
+    ) -> KernReturn;
+
+    static mach_task_self_: u32;
 }
 
 static IS_LEFT_MOUSE_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 static IS_RIGHT_MOUSE_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 static IS_OTHER_MOUSE_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
-
 pub fn mouse_event(x: f64, y: f64, event_type: i32, wheel_delta: i32) {
     unsafe {
         if !CGPreflightPostEventAccess() {
@@ -133,7 +166,7 @@ pub fn mouse_event(x: f64, y: f64, event_type: i32, wheel_delta: i32) {
                 if is_horizontal_scroll {
                     CGEventCreateScrollWheelEvent(
                         core::ptr::null_mut(),
-                        CGScrollEventUnit::Pixel,
+                        0,
                         2,
                         0,
                         wheel_delta
@@ -141,7 +174,7 @@ pub fn mouse_event(x: f64, y: f64, event_type: i32, wheel_delta: i32) {
                 } else {
                     CGEventCreateScrollWheelEvent(
                         core::ptr::null_mut(),
-                        CGScrollEventUnit::Pixel,
+                        0,
                         1,
                         wheel_delta,
                         0
@@ -164,7 +197,7 @@ pub fn mouse_event(x: f64, y: f64, event_type: i32, wheel_delta: i32) {
             }
         };
         CGEventPost(
-            CGEventTapLocation::CGHIDEventTap,
+            0,
             event
         );
         CFRelease(event);
@@ -177,23 +210,72 @@ pub fn keyboard_event(key: i32, flags: i32) {
             Log::error("darwin: unknown mac os virtual key");
             return
         };
-        // let is_key_down = ;
+        Log::info(format!("darwin: key: {:?}", key).as_str());
+        const LLKHF_UP: i32 = 0x80;
+        let is_key_down = flags & LLKHF_UP == 0;
+
+        if key == CGKeyCode::CapsLock {
+            if is_key_down {
+                handle_caps_lock_event();
+            }
+            return
+        }
+
         let keyboard_event = CGEventCreateKeyboardEvent(
             core::ptr::null_mut(),
             key,
-            false,
+            is_key_down,
         );
+        let mut flags = CGEventGetFlags(keyboard_event);
 
-        // CGEventSetFlags(
-        //     keyboard_evnet,
-        // );
+        // darwin sets these masks for numpads and arrow keys
+        // because the keys are in the function-key range
+        // help and alphashift stateles masks are useless as of now
+        flags &= !(CGEventFlags::HELPMASK as u64);
+        flags &= !(CGEventFlags::SECONDARYFNMASK as u64);
+        flags &= !(CGEventFlags::ALPHASHIFT_STATELESS_MASK as u64);
 
+        CGEventSetFlags(
+            keyboard_event,
+            flags,
+        );
         CGEventPost(
-            CGEventTapLocation::CGHIDEventTap,
+            0,
             keyboard_event,
         );
         CFRelease(keyboard_event);
     }
+}
+
+const HID_SYSTEM_CLASS: &CStr = c"IOHIDSystem";
+const CAPSLOCK_SELECTOR: i32 = 0x00000001;
+unsafe fn handle_caps_lock_event() {
+    let cf_dictionary = IOServiceMatching(HID_SYSTEM_CLASS.as_ptr());
+    let io_service = IOServiceGetMatchingService(
+        0,
+        cf_dictionary
+    );
+    let mut io_connect: IOConnect = 0;
+    let result = IOServiceOpen(
+        io_service,
+        mach_task_self_,
+        1,
+        &mut io_connect
+    );
+    Log::info(format!("io service open return status: {}", result).as_str());
+
+    let mut caps_lock_state = false;
+    let result = IOHIDGetModifierLockState(io_connect, CAPSLOCK_SELECTOR, &mut caps_lock_state);
+    Log::info(format!("hid get return status: {:?}", result).as_str());
+    Log::info(format!("caps lock state: {:?}", caps_lock_state).as_str());
+
+    caps_lock_state = !caps_lock_state;
+    let result = IOHIDSetModifierLockState(io_connect, CAPSLOCK_SELECTOR, caps_lock_state);
+    Log::info(format!("hid set return status: {:?}", result).as_str());
+    Log::info(format!("caps lock state: {:?}", caps_lock_state).as_str());
+
+    let result = IOServiceClose(io_service);
+    Log::info(format!("io service close return status: {}", result).as_str());
 }
 
 pub fn get_screen_size() -> NSRect {
@@ -305,12 +387,6 @@ impl From<i32> for CGEventType {
     }
 }
 
-impl CGEventType {
-    fn is_mouse_button_down(self) -> bool {
-        self == CGEventType::LeftMouseDown || self == CGEventType::RightMouseDown || self == CGEventType::OtherMouseDown
-    }
-}
-
 #[repr(u32)]
 #[derive(Clone, Copy, Debug)]
 enum CGMouseButton {
@@ -327,27 +403,6 @@ impl From<i32> for CGMouseButton {
             _ => Self::MouseButtonLeft,
         }
     }
-}
-
-#[repr(u32)]
-#[derive(Clone, Copy, Debug)]
-enum CGScrollEventUnit {
-  Pixel = 0,
-  Line = 1,
-}
-
-#[repr(u32)]
-#[derive(Copy, Clone, Debug)]
-enum CGEventTapLocation {
-    CGHIDEventTap = 0,
-    CGSessionEventTap = 1,
-    CGAnnotatedSessionEventTap = 2,
-}
-
-#[repr(u32)]
-#[derive(Copy, Clone, Debug)]
-enum CGEventField {
-    MouseClickState = 1,
 }
 
 // refer:
@@ -535,6 +590,19 @@ impl TryFrom<i32> for CGKeyCode {
     }
 }
 
+// impl CGKeyCode {
+//     fn is_modifier_key(self) -> bool {
+//         match self {
+//             Self::Command | Self::RightCommand |
+//             Self::Shift | Self::RightShift |
+//             Self::Control | Self::RightControl |
+//             Self::Option | Self::RightOption |
+//             Self::Function => true,
+//             _ => false,
+//         }
+//     }
+// }
+
 // device-indepent modifier key-bits
 #[repr(u64)]
 #[derive(Clone, Copy, Debug)]
@@ -545,11 +613,30 @@ enum CGEventFlags {
     Alternate = 0x00080000,
     Command = 0x00100000,
     NumericPad = 0x00200000,
+    HELPMASK = 0x00400000,
+    SECONDARYFNMASK = 0x00800000,
+    ALPHASHIFT_STATELESS_MASK = 0x01000000
+}
+
+impl CGEventFlags {
+    fn values() -> [CGEventFlags; 9] {
+        [
+            Self::AlphaShift,
+            Self::Shift,
+            Self::Control,
+            Self::Alternate,
+            Self::Command,
+            Self::NumericPad,
+            Self::HELPMASK,
+            Self::SECONDARYFNMASK,
+            Self::ALPHASHIFT_STATELESS_MASK
+        ]
+    }
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
-pub struct CGPoint {
+struct CGPoint {
     x: f64,
     y: f64
 }

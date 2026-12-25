@@ -10,9 +10,18 @@ use crate::{
 pub const MAX_SCREEN_SIZE: i32 = 65535;
 
 pub fn handle_mouse_data(data: MouseData) {
-    let screen = SYSTEM_CONFIG.screen_size_normalized;
-    let x = data.x / screen.width;
-    let y = data.y / screen.height;
+    let screen_size_normalized = SYSTEM_CONFIG.screen_size_normalized;
+    let screen_size = SYSTEM_CONFIG.screen_size;
+    let mut x = data.x / screen_size_normalized.width;
+    let mut y = data.y / screen_size_normalized.height;
+    // mac os dock auto visible/hide when hover with mouse requries exact mouse to be positioned at exactly height - 1
+    // for width i dont know why i did this.
+    if x > screen_size.width {
+        x = screen_size.width - 1;
+    }
+    if y > screen_size.height {
+        y = screen_size.height - 1;
+    }
     Log::info(format!("x: {}, y: {}, normalized: x: {}, y: {}, wheel_delta: {}", data.x, data.y, x, y, data.wheel_delta).as_str());
     mouse_event(x, y, data.dw_flags as i32, data.wheel_delta);
 }

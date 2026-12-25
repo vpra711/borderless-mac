@@ -173,7 +173,6 @@ pub fn handle_message_stream(mut stream: TcpStream, mut hasher: Hasher) {
                 // TODO: update connections originated from this machine
                 return
             }
-
             match data.package_type {
                 PackageType::HandshakeAck => {
                     let Some(machines) = data.message else {

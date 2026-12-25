@@ -5,10 +5,10 @@ use crate::{
 	logger::*,
 };
 
-const LLKHP_UP: i32 = 0x80;
+const LLKHF_UP: i32 = 0x80;
 
 pub fn handle_keyboard_data(data: KeyboardData) {
-    let is_key_down = (data.dw_flags & LLKHP_UP) == 0;
+    let is_key_down = (data.dw_flags & LLKHF_UP) == 0;
 	let Ok(vk) = VirtualKey::try_from(data.vk) else {
 	    Log::error(format!("keyboard: received unknown windows key: {}", data.vk).as_str());
         return

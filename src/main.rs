@@ -17,6 +17,7 @@ use network::*;
 use syscalls::*;
 use threadpool::*;
 use configuration::*;
+use logger::*;
 use mouse::MAX_SCREEN_SIZE;
 
 static THREADPOOL: LazyLock<Threadpool> = LazyLock::new(|| Threadpool::new(10));
@@ -28,17 +29,23 @@ fn main() {
 }
 
 fn get_system_config() -> SystemConfiguration {
-    let screen = get_screen_size();
-    SystemConfiguration {
-        user_name: get_user_name(),
-        host_name: get_host_name(),
-        host_id: rand::random(),
-        screen_size: screen,
-        screen_size_normalized: Rectangle {
-            width: MAX_SCREEN_SIZE / screen.width,
-            height: MAX_SCREEN_SIZE / screen.height
-        }
-    }
+    let user_name = get_user_name();
+    let host_name = get_host_name();
+    let host_id = rand::random();
+    let screen_size = get_screen_size();
+    let screen_size_normalized = Rectangle {
+        width: MAX_SCREEN_SIZE / screen_size.width,
+        height: MAX_SCREEN_SIZE / screen_size.height
+    };
+    let config = SystemConfiguration {
+        user_name,
+        host_name,
+        host_id,
+        screen_size,
+        screen_size_normalized
+    };
+    Log::info(format!("system config: {:?}", config).as_str());
+    config
 }
 
 fn get_application_config() -> Arc<RwLock<ApplicationConfiguration>> {
