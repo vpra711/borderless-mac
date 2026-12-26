@@ -303,28 +303,31 @@ pub fn get_screen_size() -> CGRect {
 
 pub fn get_host_name() -> (String, String) {
     unsafe {
-        let computer_name = SCDynamicStoreCopyComputerName(
+        let cf_computer_name = SCDynamicStoreCopyComputerName(
             core::ptr::null_mut(),
             core::ptr::null_mut(),
         );
-        let host_name = SCDynamicStoreCopyLocalHostName(core::ptr::null_mut());
-        let computer_name = from_cfstringref_to_string(computer_name);
-        let mut host_name = from_cfstringref_to_string(host_name);
+        let cf_host_name = SCDynamicStoreCopyLocalHostName(core::ptr::null_mut());
+        let computer_name = cfstringref_to_string(cf_computer_name);
+        let mut host_name = cfstringref_to_string(cf_host_name);
+        CFRelease(cf_computer_name);
+        CFRelease(cf_host_name);
         host_name.push_str(".local");
         (computer_name, host_name)
     }
 }
 
-unsafe fn from_cfstringref_to_string(cfstring: CFStringRef) -> String {
+const UTF8Encoding: u32 = 0x08000100;
+unsafe fn cfstringref_to_string(cfstring: CFStringRef) -> String {
     let mut len = CFStringGetLength(cfstring);
-    let encoding = CFStringGetSystemEncoding();
-    let len = CFStringGetMaximumSizeForEncoding(len, encoding) + 1;
+    let len = CFStringGetMaximumSizeForEncoding(len, UTF8Encoding) + 1;
     let mut c_str_bytes = vec![0u8; len as usize];
+    // it seems `CFStringGetCString` convert CFString to desired encoding
     let result = CFStringGetCString(
         cfstring,
         c_str_bytes.as_mut_ptr() as *mut i8,
         len,
-        encoding,
+        UTF8Encoding,
     );
     if result {
         Log::success("cfstring conversion success");
