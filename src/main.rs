@@ -29,8 +29,7 @@ fn main() {
 }
 
 fn get_system_config() -> SystemConfiguration {
-    let user_name = get_user_name();
-    let host_name = get_host_name();
+    let system_name = get_system_name();
     let host_id = rand::random();
     let screen_size = get_screen_size();
     let screen_size_normalized = Rectangle {
@@ -38,8 +37,8 @@ fn get_system_config() -> SystemConfiguration {
         height: MAX_SCREEN_SIZE / screen_size.height
     };
     let config = SystemConfiguration {
-        user_name,
-        host_name,
+        user_name: system_name.0,
+        host_name: system_name.1,
         host_id,
         screen_size,
         screen_size_normalized
