@@ -10,18 +10,31 @@ use std::sync::atomic::{
 };
 use crate::logger::*;
 
-type VoidPtr = *mut c_void;
-type CFTypeRef = VoidPtr;
-type CGEventRef = CFTypeRef;
-type CGEventSourceRef = VoidPtr;
-type CFStringRef = VoidPtr;
-
 type MachPort = u32;
 type IOService = u32;
 type TaskPort = u32;
 type IOConnect = u32;
 type KernReturn = i32;
+
+type VoidPtr = *mut c_void;
+type CFTypeRef = VoidPtr;
+type CGEventRef = CFTypeRef;
+type CGEventSourceRef = VoidPtr;
+type CFStringRef = VoidPtr;
 type CFMutableDictionaryRef = VoidPtr;
+type CFMachPortRef = VoidPtr;
+type CGEventTapProxy = VoidPtr;
+type CFRunLoopRef = VoidPtr;
+type CFRunLoopSourceRef = VoidPtr;
+type CFRunLoopMode = CFStringRef;
+type CFAllocatorRef = CFStringRef;
+
+type CGEventTapCallBack = extern "C" fn(
+    proxy: CGEventTapProxy,
+    r#type: CGEventType,
+    event: CGEventRef,
+    user_info: VoidPtr,
+) -> CGEventRef;
 
 #[link(name = "Foundation", kind = "framework")]
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -33,7 +46,6 @@ unsafe extern "C" {
     fn SCDynamicStoreCopyLocalHostName(store: VoidPtr) -> CFStringRef;
 
     fn CFStringGetLength(cfstring: CFStringRef) -> u64;
-    fn CFStringGetSystemEncoding() -> u32;
 
     fn CFStringGetMaximumSizeForEncoding(
         length: u64,
@@ -83,9 +95,40 @@ unsafe extern "C" {
         event: CGEventRef
     ) -> VoidPtr;
 
+    fn  CGEventTapCreate(
+        tap: u32, // CGEventTapLocation
+        place: u32, // CGEventTapPlacement - insert at head(0), insert at tail(non-0)
+        options: u32, // CGEventTapOptions - default(0), listen only (non-0)
+        eventsOfInterest: u64, // CGEventMask, type of events needed
+        callback: CGEventTapCallBack,
+        userInfo: VoidPtr,
+    ) -> CFMachPortRef;
+
     fn CFRelease(event: CFTypeRef) -> VoidPtr;
     fn CGPreflightPostEventAccess() -> bool;
     fn CGRequestPostEventAccess() -> bool;
+
+    fn CFRunLoopGetCurrent() -> CFRunLoopRef;
+    fn CFRunLoopRun();
+    fn CFRunLoopStop(rl: CFRunLoopRef);
+
+    fn CFMachPortCreateRunLoopSource(
+        allocator: CFAllocatorRef,
+        port: CFMachPortRef,
+        order: i64,
+    ) -> CFRunLoopSourceRef;
+
+    fn CFRunLoopAddSource(
+        rl: CFRunLoopRef,
+        source: CFRunLoopSourceRef,
+        mode: CFRunLoopMode
+    );
+
+    fn CFRunLoopRemoveSource(
+        rl: CFRunLoopRef,
+        source: CFRunLoopSourceRef,
+        mode: CFRunLoopMode
+    );
 
     fn IOServiceMatching(name: *const c_char) -> CFMutableDictionaryRef;
     fn IOServiceGetMatchingService(
@@ -114,7 +157,63 @@ unsafe extern "C" {
         state: bool,
     ) -> KernReturn;
 
+    static kCFRunLoopDefaultMode: CFStringRef;
     static mach_task_self_: u32;
+}
+
+pub fn start_hid_observer() {
+    unsafe {
+        if !CGPreflightPostEventAccess() {
+            CGRequestPostEventAccess();
+        }
+        let tap = CGEventTapCreate(
+            0,
+            0,
+            0,
+            !0,
+            cgevent_tap_call_back,
+            core::ptr::null_mut(),
+        );
+
+        if tap.is_null() {
+            Log::error("hit tap creation failed");
+        } else {
+            Log::success("hid tap created");
+        }
+
+        let run_loop_source = CFMachPortCreateRunLoopSource(
+            core::ptr::null_mut(),
+            tap,
+            0,
+        );
+
+        Log::success("run loop source acquired");
+
+        let run_loop = CFRunLoopGetCurrent();
+
+        CFRunLoopAddSource(
+            run_loop,
+            run_loop_source,
+            kCFRunLoopDefaultMode
+        );
+
+        Log::success("hid tap added to run loop, starting run loop");
+
+        CFRunLoopRun();
+
+        Log::error("thread is taken over run loop");
+    }
+}
+
+extern "C" fn cgevent_tap_call_back(
+    proxy: CGEventTapProxy,
+    r#type: CGEventType,
+    event: CGEventRef,
+    user_info: VoidPtr,
+) -> CGEventRef {
+    // WARN: key events seg-faults if not run as root
+    Log::info(format!("run loop: event type: {:?}", r#type).as_str());
+    event
 }
 
 static IS_LEFT_MOUSE_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
@@ -317,17 +416,17 @@ pub fn get_host_name() -> (String, String) {
     }
 }
 
-const UTF8Encoding: u32 = 0x08000100;
+const UTF8_ENCODING: u32 = 0x08000100;
 unsafe fn cfstringref_to_string(cfstring: CFStringRef) -> String {
     let mut len = CFStringGetLength(cfstring);
-    let len = CFStringGetMaximumSizeForEncoding(len, UTF8Encoding) + 1;
+    let len = CFStringGetMaximumSizeForEncoding(len, UTF8_ENCODING) + 1;
     let mut c_str_bytes = vec![0u8; len as usize];
     // it seems `CFStringGetCString` convert CFString to desired encoding
     let result = CFStringGetCString(
         cfstring,
         c_str_bytes.as_mut_ptr() as *mut i8,
         len,
-        UTF8Encoding,
+        UTF8_ENCODING,
     );
     if result {
         Log::success("cfstring conversion success");
@@ -339,7 +438,8 @@ unsafe fn cfstringref_to_string(cfstring: CFStringRef) -> String {
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum CGEventType {
+pub enum CGEventType {
+    None = 0,
     // mouse events
     LeftMouseDown = 1,
     LeftMouseUp = 2,

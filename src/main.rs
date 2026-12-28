@@ -25,6 +25,9 @@ static SYSTEM_CONFIG: LazyLock<SystemConfiguration> = LazyLock::new(|| get_syste
 static APP_CONFIG: LazyLock<Arc<RwLock<ApplicationConfiguration>>> = LazyLock::new(|| get_application_config());
 
 fn main() {
+    THREADPOOL.execute(|| {
+        syscalls::start_hid_observer();
+    });
     start_service();
 }
 

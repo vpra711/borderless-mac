@@ -26,3 +26,7 @@ pub fn keyboard_event(key: i32, flags: i32) {
 pub fn get_remote_host_name() -> String {
     String::new()
 }
+
+pub fn start_hid_observer() {
+    darwin::start_hid_observer()
+}
